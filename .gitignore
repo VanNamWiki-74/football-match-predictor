@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+*.db
+*.db-journal
+
+# Env / secrets
+.env
+
+# Data & model artifacts (regenerate with the ML scripts)
+backend/data/raw/
+backend/artifacts/
+
+# Node
+node_modules/
+dist/
+*.log
+
+# Local editor/agent config
+.claude/

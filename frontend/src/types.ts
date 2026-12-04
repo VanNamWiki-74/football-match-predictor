@@ -1,0 +1,93 @@
+export type Status = 'scheduled' | 'live' | 'finished' | 'postponed'
+export type Result = 'W' | 'D' | 'L'
+
+export interface TeamRef { id: number; name: string; short: string; color: string | null; logo: string | null; venue?: string | null }
+export interface LeagueRef { id: number; name: string; country: string; code: string; season: number; logo: string | null; live_count?: number }
+export interface Brief { p_home: number; p_draw: number; p_away: number }
+
+export interface MatchSummary {
+  id: number
+  status: Status
+  status_short: string
+  minute: number | null
+  kickoff: string
+  round: string | null
+  venue: string | null
+  season: number
+  league: LeagueRef
+  home: TeamRef
+  away: TeamRef
+  score: { home: number | null; away: number | null }
+  ht: { home: number; away: number } | null
+  prediction: Brief | null
+  is_home?: boolean
+}
+
+export interface MatchEvent {
+  id: number; minute: number; extra: number | null
+  type: 'goal' | 'yellow_card' | 'red_card' | 'substitution' | 'corner'
+  side: 'home' | 'away' | null; player: string | null; detail: string | null
+}
+
+export interface Factor { feature: string; label: string; impact: number; favours: 'home' | 'away' | 'neutral' }
+export interface PredictionFull extends Brief {
+  expected_home_goals: number; expected_away_goals: number
+  top_scores: { home: number; away: number; p: number }[]
+  factors: Factor[]; preview_text: string | null; model: string; created_at: string
+}
+
+export interface FormGame {
+  match_id: number; date: string; home: boolean; result: Result; gf: number; ga: number
+  opponent: { id: number; name: string; short: string }; score: string; home_team: string; away_team: string
+}
+export interface WDLRecord { n: number; w: number; d: number; l: number; gf: number; ga: number; gf_avg: number | null; ga_avg: number | null; win_rate: number | null; points: number }
+export interface CompareRow { key: string; label: string; home: string | null; away: string | null; home_value: number | null; away_value: number | null; higher_is_better: boolean }
+
+export interface MatchDetail {
+  match: MatchSummary
+  events: MatchEvent[]
+  prediction: PredictionFull | null
+  form: { home: FormGame[]; away: FormGame[] }
+  h2h: { summary: WDLRecord; matches: FormGame[] }
+  compare: CompareRow[]
+  other_live: MatchSummary[]
+}
+
+export interface DayMatches {
+  date: string
+  counts: { all: number; live: number; scheduled: number; finished: number }
+  groups: { league: LeagueRef; matches: MatchSummary[] }[]
+}
+
+export interface StandingRow {
+  rank: number; team: TeamRef; played: number; win: number; draw: number; lose: number
+  gf: number; ga: number; gd: number; points: number; form: Result[]; zone: 'cl' | 'el' | 'relegation' | null
+}
+export interface Standings {
+  league: LeagueRef; venue: string; round: number | null; table: StandingRow[]; upcoming: MatchSummary[]
+  season_stats: { matches: number; goals_per_match: number; home_win: number; draw: number; away_win: number } | null
+}
+
+export interface TeamDetail {
+  team: TeamRef; league: LeagueRef; rank: number | null; points: number | null; played: number
+  elo: number; elo_change_5: number; gf_avg: number | null; ga_avg: number | null; goals_for: number; goals_against: number
+  clean_sheets: number; form: FormGame[]; elo_history: { date: string; elo: number }[]
+  venues: { home: WDLRecord; away: WDLRecord }; upcoming: MatchSummary[]; opponents: TeamRef[]
+}
+
+export interface ModelMetrics { accuracy: number; f1_macro: number; log_loss: number; brier: number; best_iteration?: number }
+export interface ModelInfo {
+  available: boolean; id?: number; name?: string; version?: string; algorithm?: string; trained_at?: string
+  accuracy?: number; f1_score?: number; log_loss?: number; brier_score?: number
+  details?: {
+    test: ModelMetrics
+    comparison: { [k: string]: ModelMetrics }
+    confusion_matrix: number[][]
+    calibration: { predicted: number; observed: number; n: number }[]
+    feature_importance: { feature: string; label: string; value: number }[]
+    poisson: { mae: number; rho: number }
+    dataset: { source: string; leagues: string[]; train_seasons: string; test_season: string; n_train: number; n_test: number; n_features: number }
+  }
+}
+
+export interface Featured { match: MatchSummary; pick: 'home' | 'away'; probability: number }
