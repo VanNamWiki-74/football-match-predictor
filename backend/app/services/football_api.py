@@ -55,7 +55,7 @@ class ApiFootballClient:
             self.headers = {"x-apisports-key": settings.api_football_key}
 
     def get(self, path: str, params: dict | None = None) -> list[dict]:
-        if not settings.api_football_key:
+        if settings.demo_mode:
             raise RuntimeError("API_FOOTBALL_KEY is not set (demo mode)")
         if not can_request(self.db):
             raise QuotaExceeded(f"API quota guard: only {remaining(self.db)} requests left today")

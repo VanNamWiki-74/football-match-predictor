@@ -12,6 +12,7 @@ class Settings(BaseSettings):
 
     database_url: str = f"sqlite:///{(BACKEND_DIR / 'football.db').as_posix()}"
 
+    demo: bool = False
     api_football_key: str = ""
     api_football_via_rapidapi: bool = False
     api_daily_limit: int = 100
@@ -34,7 +35,7 @@ class Settings(BaseSettings):
 
     @property
     def demo_mode(self) -> bool:
-        return not self.api_football_key
+        return self.demo or not self.api_football_key.strip()
 
     @property
     def tz(self) -> ZoneInfo:

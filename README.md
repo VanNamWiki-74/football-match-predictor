@@ -37,9 +37,27 @@ Nếu backend chạy ở cổng khác 8000 (ví dụ 8001), báo cho frontend bi
 $env:API_PORT=8001; npm run dev
 ```
 
+## Chạy nhanh bằng database demo có sẵn (không cần Docker, không cần API key)
+
+Repo kèm sẵn `backend/football_demo.db` (SQLite) gồm kết quả thật 2 mùa, trận mẫu
+Crystal Palace 2–1 Manchester United đầy đủ thống kê/đội hình và các trận "hôm nay" mô phỏng.
+```powershell
+cd backend
+$env:DEMO="true"; $env:SEASON="2026"; $env:DATABASE_URL="sqlite:///./football_demo.db"
+.venv\Scripts\python -m uvicorn app.main:app --reload --port 8000
+```
+`DEMO=true` bắt buộc chạy chế độ demo kể cả khi `.env` có API key (không tốn quota).
+Lưu ý: trong PowerShell, `$env:API_FOOTBALL_KEY=""` **xoá** biến chứ không đặt rỗng, nên không dùng cách đó để bật demo.
+
+Các trận "hôm nay" được tạo theo giờ lúc seed; muốn làm mới (cần CSV ở `backend/data/raw`):
+```powershell
+$env:DEMO="true"; $env:SEASON="2026"; $env:DATABASE_URL="sqlite:///./football_demo.db"
+.venv\Scripts\python -m app.seed
+```
+
 ## Chế độ demo và chế độ thật
 
-* **Demo** (khi `API_FOOTBALL_KEY` trống): dữ liệu lịch sử là kết quả thật từ CSV; các trận "hôm nay" là giả lập, mỗi 10 giây trôi 1 phút, có bàn thắng, thẻ và thay người ngẫu nhiên, đẩy xuống trình duyệt qua WebSocket. Dùng khi bảo vệ mà không có trận nào đang đá.
+* **Demo** (khi `DEMO=true` hoặc `API_FOOTBALL_KEY` trống): dữ liệu lịch sử là kết quả thật từ CSV; các trận "hôm nay" là giả lập, mỗi 10 giây trôi 1 phút, có bàn thắng, thẻ và thay người ngẫu nhiên, đẩy xuống trình duyệt qua WebSocket. Dùng khi bảo vệ mà không có trận nào đang đá.
 * **Thật**: điền `API_FOOTBALL_KEY` vào `backend/.env` rồi khởi động lại. Job 1 đồng bộ lịch cả mùa (1 request/giải, 6 giờ/lần), Job 2 polling live (1 request cho tất cả trận live của các giải trong `LIVE_LEAGUE_IDS`, chỉ chạy khi có trận live).
   * Nhập dữ liệu mùa trước để có lịch sử đối đầu: `python -m app.cli backfill 2025`
   * Xem quota: `python -m app.cli quota`
