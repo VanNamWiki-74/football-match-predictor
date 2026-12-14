@@ -15,6 +15,8 @@ htmlcov/
 *.db-journal
 *.sqlite
 *.sqlite3
+# Demo database shipped with the repo (run without Docker / API key)
+!backend/football_demo.db
 
 # Secrets and environment files (keep only the example)
 .env
