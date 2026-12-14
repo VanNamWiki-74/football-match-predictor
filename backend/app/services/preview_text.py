@@ -1,13 +1,10 @@
-"""Module 1 — template-based pre-match write-up (no LLM).
-
-Each section picks a sentence by thresholds on the numbers, then fills it in.
-Output is plain text with '### ' headings so the frontend can render sections.
-"""
-
 from __future__ import annotations
 
 WEEKDAYS = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"]
 FAVOURS = {"home": "nghiêng về {home}", "away": "nghiêng về {away}", "neutral": "cân bằng"}
+
+
+PICKS = {"home": "{home} thắng", "draw": "hoà", "away": "{away} thắng"}
 
 
 def _pct(p: float) -> int:
@@ -27,10 +24,6 @@ def _form_sentence(team: str, rec: dict) -> str:
 
 
 def build_preview(ctx: dict) -> str:
-    """ctx keys: home, away, league, round, venue, kickoff_local (datetime),
-    home_form, away_form (record dicts), h2h (record dict, from home's view),
-    home_home (record), away_away (record), pred (dict with p_home, p_draw, p_away,
-    top_scores, factors)."""
     home, away = ctx["home"], ctx["away"]
     k = ctx["kickoff_local"]
     pred = ctx["pred"]
@@ -71,7 +64,8 @@ def build_preview(ctx: dict) -> str:
     parts.append((
         "Dự đoán",
         f"{home} được đánh giá {_pct(pred['p_home'])}% khả năng chiến thắng, hoà {_pct(pred['p_draw'])}%, "
-        f"{away} thắng {_pct(pred['p_away'])}%. Tỉ số khả năng cao nhất: {ts['home']}–{ts['away']} ({ts['p'] * 100:.1f}%).",
+        f"{away} thắng {_pct(pred['p_away'])}%. Tỉ số khả năng cao nhất: {ts['home']}–{ts['away']} ({ts['p'] * 100:.1f}%)."
+        + (f" Kết quả mô hình chọn: {PICKS[pred['pick']].format(home=home, away=away)}." if pred.get("pick") in PICKS else ""),
     ))
 
     factors = [f for f in (pred.get("factors") or []) if f["favours"] != "neutral"][:2] or (pred.get("factors") or [])[:2]

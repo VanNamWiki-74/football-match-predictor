@@ -1,12 +1,3 @@
-"""Train + evaluate the 1X2 classifiers and the Poisson/Dixon-Coles score model.
-
-    python -m app.ml.train                 # train, evaluate, save artifacts/model.joblib
-    python -m app.ml.train --register      # ...and register it in the DB as the active model
-
-Split is by season (never random): train on old seasons, early-stop/compare on the
-validation season, report final metrics on the most recent complete season.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -48,8 +39,27 @@ def brier(y: np.ndarray, proba: np.ndarray) -> float:
     return float(np.mean(np.sum((proba - onehot) ** 2, axis=1)))
 
 
-def evaluate(y: np.ndarray, proba: np.ndarray) -> dict:
-    pred = proba.argmax(axis=1)
+def decide(proba: np.ndarray, weights=(1.0, 1.0, 1.0)) -> np.ndarray:
+    return (proba * np.asarray(weights)).argmax(axis=1)
+
+
+def tune_decision(y: np.ndarray, proba: np.ndarray, max_acc_drop: float = 0.02) -> tuple[float, float, float]:
+    base_acc = accuracy_score(y, proba.argmax(axis=1))
+    best, best_f1 = (1.0, 1.0, 1.0), f1_score(y, proba.argmax(axis=1), average="macro")
+    for wd in np.arange(1.0, 2.01, 0.02):
+        for wa in np.arange(0.8, 1.61, 0.02):
+            w = (1.0, float(wd), float(wa))
+            pred = decide(proba, w)
+            if accuracy_score(y, pred) < base_acc - max_acc_drop:
+                continue
+            f1 = f1_score(y, pred, average="macro")
+            if f1 > best_f1 + 1e-9:
+                best, best_f1 = (1.0, round(float(wd), 2), round(float(wa), 2)), f1
+    return best
+
+
+def evaluate(y: np.ndarray, proba: np.ndarray, weights=(1.0, 1.0, 1.0)) -> dict:
+    pred = decide(proba, weights)
     return {
         "accuracy": float(accuracy_score(y, pred)),
         "f1_macro": float(f1_score(y, pred, average="macro")),
@@ -59,7 +69,6 @@ def evaluate(y: np.ndarray, proba: np.ndarray) -> dict:
 
 
 def calibration(y: np.ndarray, proba: np.ndarray, bins: int = 10, min_count: int = 20) -> list[dict]:
-    """Reliability curve for P(home win)."""
     p, hit = proba[:, 0], (y == 0).astype(float)
     edges = np.linspace(0, 1, bins + 1)
     out = []
@@ -71,16 +80,15 @@ def calibration(y: np.ndarray, proba: np.ndarray, bins: int = 10, min_count: int
 
 
 def shap_importance(kind: str, model, X: pd.DataFrame) -> np.ndarray:
-    """Mean |SHAP| per feature, averaged over the 3 classes."""
     if kind == "xgboost":
-        contrib = model.get_booster().predict(xgb.DMatrix(X), pred_contribs=True)  # (n, 3, f+1)
+        contrib = model.get_booster().predict(xgb.DMatrix(X), pred_contribs=True)
         return np.abs(contrib[:, :, :-1]).mean(axis=(0, 1))
     if kind == "lightgbm":
-        contrib = model.predict(X, pred_contrib=True)  # (n, 3*(f+1))
+        contrib = model.predict(X, pred_contrib=True)
         nf = X.shape[1]
         contrib = np.asarray(contrib).reshape(len(X), 3, nf + 1)
         return np.abs(contrib[:, :, :-1]).mean(axis=(0, 1))
-    coef = model[-1].coef_  # logistic regression on standardised features
+    coef = model[-1].coef_
     return np.abs(coef).mean(axis=0)
 
 
@@ -91,13 +99,12 @@ def main(register: bool = False) -> dict:
     data, _ = build_dataset(raw)
 
     seasons = sorted(data["season"].unique())
-    # Only complete seasons (>= 300 matches per league on average) can be test/val.
     counts = data.groupby("season").size()
     complete = [s for s in seasons if counts[s] >= 0.9 * counts.max()]
     if len(complete) < 4:
         raise SystemExit(f"Need >= 4 complete seasons, have {complete}. Download more data.")
     test_s, val_s = complete[-1], complete[-2]
-    warmup = seasons[0]  # Elo/form not settled in the first season
+    warmup = seasons[0]
     train_mask = (data["season"] > warmup) & (data["season"] < val_s)
     tr, va, te = data[train_mask], data[data["season"] == val_s], data[data["season"] == test_s]
     print(f"train {tr.season.min()}-{tr.season.max()}: {len(tr)} | val {val_s}: {len(va)} | test {test_s}: {len(te)}")
@@ -109,25 +116,21 @@ def main(register: bool = False) -> dict:
     results: dict[str, dict] = {}
     fitted = {}
 
-    # XGBoost
     m_xgb = xgb.XGBClassifier(**XGB_PARAMS)
     m_xgb.fit(Xtr, ytr, eval_set=[(Xva, yva)], verbose=False)
     results["xgboost"] = evaluate(yte, m_xgb.predict_proba(Xte)) | {"best_iteration": int(m_xgb.best_iteration)}
     fitted["xgboost"] = m_xgb
 
-    # LightGBM
     m_lgb = lgb.LGBMClassifier(**LGB_PARAMS)
     m_lgb.fit(Xtr, ytr, eval_set=[(Xva, yva)], callbacks=[lgb.early_stopping(50, verbose=False)])
     results["lightgbm"] = evaluate(yte, m_lgb.predict_proba(Xte)) | {"best_iteration": int(m_lgb.best_iteration_)}
     fitted["lightgbm"] = m_lgb
 
-    # Logistic regression (baseline ML model)
     m_lr = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), LogisticRegression(max_iter=2000, C=0.5))
     m_lr.fit(Xtr, ytr)
     results["logreg"] = evaluate(yte, m_lr.predict_proba(Xte))
     fitted["logreg"] = m_lr
 
-    # Naive baselines
     prior = np.bincount(np.concatenate([ytr, yva]), minlength=3) / (len(ytr) + len(yva))
     results["baseline_home"] = {
         "accuracy": float((yte == 0).mean()),
@@ -142,11 +145,16 @@ def main(register: bool = False) -> dict:
     best_model = fitted[best]
     best_proba = best_model.predict_proba(Xte)
 
+    weights = tune_decision(yva, best_model.predict_proba(Xva))
+    tuned = evaluate(yte, best_proba, weights) | {k: v for k, v in results[best].items() if k == "best_iteration"}
+    results[f"{best}_draw"] = tuned
+    print(f"Decision weights (H, D, A) = {weights}")
+    print(f"  {best + '_draw':14s} acc={tuned['accuracy']:.3f}  f1={tuned['f1_macro']:.3f}")
+
     importance = shap_importance(best, best_model, Xte)
     order = np.argsort(importance)[::-1]
     feat_imp = [{"feature": FEATURES[i], "label": FEATURE_LABELS[FEATURES[i]], "value": round(float(importance[i]), 4)} for i in order]
 
-    # ---- Poisson score model (λ_home, λ_away) + Dixon-Coles rho ----------
     pois = lambda: make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), PoissonRegressor(alpha=1e-3, max_iter=500))
     trva = pd.concat([tr, va])
     ph, pa = pois(), pois()
@@ -157,7 +165,6 @@ def main(register: bool = False) -> dict:
     rho = fit_rho(ph.predict(trva[FEATURES]), pa.predict(trva[FEATURES]), trva["hg"].to_numpy(), trva["ag"].to_numpy())
     print(f"Poisson MAE={mae:.3f}  Dixon-Coles rho={rho:.4f}")
 
-    # ---- Final refit on every complete season (incl. test) for production ----
     full = data[(data["season"] > warmup)]
     if best == "xgboost":
         final = xgb.XGBClassifier(**{**XGB_PARAMS, "early_stopping_rounds": None, "n_estimators": results[best]["best_iteration"] + 1})
@@ -174,9 +181,12 @@ def main(register: bool = False) -> dict:
     metrics = {
         "version": version,
         "algorithm": best,
-        "test": results[best],
+        "test": tuned,
+        "test_argmax": results[best],
         "comparison": results,
-        "confusion_matrix": confusion_matrix(yte, best_proba.argmax(axis=1), labels=[0, 1, 2]).tolist(),
+        "decision": {"key": f"{best}_draw", "weights": list(weights)},
+        "confusion_matrix": confusion_matrix(yte, decide(best_proba, weights), labels=[0, 1, 2]).tolist(),
+        "confusion_matrix_argmax": confusion_matrix(yte, best_proba.argmax(axis=1), labels=[0, 1, 2]).tolist(),
         "calibration": calibration(yte, best_proba),
         "feature_importance": feat_imp,
         "poisson": {"mae": mae, "rho": rho},
@@ -193,7 +203,8 @@ def main(register: bool = False) -> dict:
 
     settings.artifacts_dir.mkdir(parents=True, exist_ok=True)
     joblib.dump(
-        {"kind": best, "clf": final, "features": FEATURES, "poisson_home": ph_f, "poisson_away": pa_f, "rho": rho, "version": version},
+        {"kind": best, "clf": final, "features": FEATURES, "poisson_home": ph_f, "poisson_away": pa_f, "rho": rho, "version": version,
+         "weights": list(weights)},
         ARTIFACT,
     )
     METRICS.write_text(json.dumps(metrics, indent=2, ensure_ascii=False), encoding="utf-8")

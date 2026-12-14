@@ -1,10 +1,3 @@
-"""Load the trained artifact and predict upcoming fixtures.
-
-The feature state "as of today" is rebuilt by replaying every downloaded CSV
-(including the running season), so predictions use exactly the same feature code
-as training.
-"""
-
 from __future__ import annotations
 
 import difflib
@@ -55,7 +48,6 @@ class Predictor:
         return match[0] if match else None
 
     def _contributions(self, X: pd.DataFrame) -> np.ndarray:
-        """(3 classes, n_features) contribution of each feature to each class score."""
         clf, kind = self.bundle["clf"], self.kind
         nf = X.shape[1]
         if kind == "xgboost":
@@ -83,7 +75,7 @@ class Predictor:
         m = score_matrix(lam_h, lam_a, self.bundle["rho"])
 
         contrib = self._contributions(X)
-        tilt = contrib[0] - contrib[2]  # >0 pushes toward a home win
+        tilt = contrib[0] - contrib[2]
         order = np.argsort(np.abs(tilt))[::-1][:5]
         top = float(np.abs(tilt[order[0]])) or 1.0
         factors = [
@@ -95,7 +87,10 @@ class Predictor:
             }
             for i in order
         ]
+        weights = np.asarray(self.bundle.get("weights", (1.0, 1.0, 1.0)))
+        pick = ("home", "draw", "away")[int(np.argmax(proba * weights))]
         return {
+            "pick": pick,
             "p_home": float(proba[0]), "p_draw": float(proba[1]), "p_away": float(proba[2]),
             "lam_home": lam_h, "lam_away": lam_a,
             "top_scores": top_scores(m, 3),
@@ -110,14 +105,13 @@ _instance: Predictor | None = None
 
 
 def get_predictor() -> Predictor | None:
-    """Cached predictor; reloaded when the artifact file changes. None if not trained yet."""
     global _instance
     if not ARTIFACT.exists():
         return None
     try:
         if _instance is None or ARTIFACT.stat().st_mtime != _instance.mtime:
             _instance = Predictor()
-    except FileNotFoundError as e:  # artifact present but no CSV history
+    except FileNotFoundError as e:
         log.warning("Predictor unavailable: %s", e)
         return None
     return _instance
