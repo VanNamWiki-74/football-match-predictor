@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { DayMatches, Featured, LeagueRef, MatchDetail, ModelInfo, Standings, TeamDetail, CompareRow, TeamRef } from './types'
+import type { DayMatches, Featured, LeagueRef, MatchDetail, MatchSummary, ModelInfo, NewsItem, Scorers, Standings, TeamDetail, CompareRow, TeamRef } from './types'
 
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(path)
@@ -16,7 +16,7 @@ export const useDayMatches = (date: string) =>
 export const useMatch = (id: number) => useQuery({ queryKey: ['match', id], queryFn: () => get<MatchDetail>(`/api/matches/${id}`) })
 
 export const useStandings = (leagueId: number, venue: string) =>
-  useQuery({ queryKey: ['standings', leagueId, venue], queryFn: () => get<Standings>(`/api/leagues/${leagueId}/standings?venue=${venue}`) })
+  useQuery({ queryKey: ['standings', leagueId, venue], enabled: leagueId > 0, queryFn: () => get<Standings>(`/api/leagues/${leagueId}/standings?venue=${venue}`) })
 
 export const useTeam = (id: number) => useQuery({ queryKey: ['team', id], queryFn: () => get<TeamDetail>(`/api/teams/${id}`) })
 
@@ -29,10 +29,23 @@ export const useTeamCompare = (id: number, other: number | null) =>
 
 export const useModel = () => useQuery({ queryKey: ['model'], queryFn: () => get<ModelInfo>('/api/model') })
 export const useFeatured = () => useQuery({ queryKey: ['featured'], queryFn: () => get<Featured[]>('/api/predictions/featured') })
+export const useUpcoming = (limit = 6) =>
+  useQuery({ queryKey: ['matches', 'upcoming', limit], queryFn: () => get<MatchSummary[]>(`/api/home/upcoming?limit=${limit}`), refetchInterval: 60_000 })
+export const useScorers = (limit = 5) =>
+  useQuery({ queryKey: ['scorers', limit], queryFn: () => get<Scorers>(`/api/home/scorers?limit=${limit}`), refetchInterval: 120_000 })
+export const useNews = (limit = 4) => useQuery({ queryKey: ['news', limit], queryFn: () => get<NewsItem[]>(`/api/news?limit=${limit}`) })
+
+export const useSearch = (q: string) =>
+  useQuery({
+    queryKey: ['search', q],
+    enabled: q.trim().length >= 2,
+    staleTime: 60_000,
+    queryFn: () => get<{ leagues: LeagueRef[]; teams: TeamRef[] }>(`/api/search?q=${encodeURIComponent(q.trim())}`),
+  })
+
 export const useSystem = () =>
   useQuery({ queryKey: ['system'], queryFn: () => get<{ demo_mode: boolean; quota: { used: number; limit: number } }>('/api/system/status') })
 
-/** Subscribe to a WebSocket channel; any message refreshes the given queries (no F5 needed). */
 export function useLiveChannel(path: string, invalidate: unknown[][]) {
   const qc = useQueryClient()
   const key = JSON.stringify(invalidate)
@@ -47,7 +60,7 @@ export function useLiveChannel(path: string, invalidate: unknown[][]) {
         for (const k of JSON.parse(key) as unknown[][]) qc.invalidateQueries({ queryKey: k })
       }
       ws.onclose = () => {
-        if (!closed) retry = window.setTimeout(connect, 3000) // reconnect after network loss
+        if (!closed) retry = window.setTimeout(connect, 3000)
       }
     }
     connect()

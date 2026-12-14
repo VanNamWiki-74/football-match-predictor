@@ -10,7 +10,7 @@ export default function TeamPage() {
   const { data, error, isLoading } = useTeam(id)
 
   return (
-    <div className="mx-auto flex max-w-[1200px] flex-col gap-6 px-6 pb-12 pt-6">
+    <div className="flex flex-col gap-5 md:gap-[22px]">
       {isLoading && <Loading />}
       {error && <ErrorBox error={error} />}
       {data && <TeamBody t={data} />}
@@ -20,9 +20,9 @@ export default function TeamPage() {
 
 function Kpi({ label, value, sub }: { label: string; value: string | number; sub?: string }) {
   return (
-    <div className="rounded-xl border border-line bg-card px-5 py-4">
+    <div className="rounded-xl border border-line bg-surface px-5 py-4">
       <span className="sub">{label}</span>
-      <b className="mb-1 mt-1.5 block font-display text-3xl font-extrabold leading-none">{value}</b>
+      <b className="mb-1 mt-1.5 block text-[30px] font-bold leading-none tracking-tight">{value}</b>
       {sub && <span className="sub">{sub}</span>}
     </div>
   )
@@ -37,7 +37,7 @@ function TeamBody({ t }: { t: TeamDetail }) {
         <div className="flex flex-wrap items-center gap-x-6 gap-y-4 px-6 py-7">
           <Crest team={t.team} size={88} />
           <div className="flex-[1_1_260px]">
-            <h1 className="font-display text-[38px] font-extrabold leading-tight">{t.team.name}</h1>
+            <h1 className="page-title">{t.team.name}</h1>
             <p className="sub mt-1.5 text-[13px]">{t.league.country} · <Link to={`/league/${t.league.id}`} className="underline-offset-2 hover:underline">{t.league.name}</Link>{t.team.venue ? ` · Sân ${t.team.venue}` : ''}</p>
           </div>
           <FormRow results={t.form.map((g) => g.result).reverse()} />
@@ -52,8 +52,8 @@ function TeamBody({ t }: { t: TeamDetail }) {
         <Kpi label="Giữ sạch lưới" value={t.clean_sheets} sub={t.played ? `${pct(t.clean_sheets / t.played)}% số trận` : undefined} />
       </div>
 
-      <div className="flex flex-wrap items-start gap-6">
-        <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-6">
+      <div className="flex flex-wrap items-start gap-5 md:gap-[22px]">
+        <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5 md:gap-[22px]">
           <Card className="p-6">
             <CardTitle title="Diễn biến điểm Elo" right={<span className="sub">Mùa {t.league.season}/{(t.league.season + 1) % 100} · theo trận</span>} />
             <EloChart points={t.elo_history.map((p) => p.elo)} />
@@ -81,9 +81,9 @@ function TeamBody({ t }: { t: TeamDetail }) {
             <CardTitle
               title="So sánh hai đội"
               right={
-                <label className="flex items-center gap-2 text-[13px] text-muted">
+                <label className="flex items-center gap-2 text-[13px] text-secondary">
                   {t.team.name} với
-                  <select value={other ?? ''} onChange={(e) => setOther(Number(e.target.value))} className="min-h-10 rounded-lg border border-line bg-bg px-3 text-[13px] font-semibold text-white">
+                  <select value={other ?? ''} onChange={(e) => setOther(Number(e.target.value))} className="field font-semibold">
                     {t.opponents.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
                   </select>
                 </label>
@@ -93,7 +93,7 @@ function TeamBody({ t }: { t: TeamDetail }) {
           </Card>
         </div>
 
-        <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-6">
+        <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-5 md:gap-[22px]">
           <Card className="p-6">
             <CardTitle title="Trận sắp tới" />
             {!t.upcoming.length && <p className="sub">Chưa có lịch.</p>}
@@ -101,8 +101,8 @@ function TeamBody({ t }: { t: TeamDetail }) {
               const p = m.prediction
               const win = p ? (m.is_home ? p.p_home : p.p_away) : null
               return (
-                <Link key={m.id} to={matchLink(m)} className="block border-t border-line py-3">
-                  <div className="flex justify-between gap-2 text-[13px]"><span className="font-semibold">{m.home.name} – {m.away.name}</span><span className="text-muted">{fmtShortDate(m.kickoff)} {fmtTime(m.kickoff)}</span></div>
+                <Link key={m.id} to={matchLink(m)} className="block border-t border-line-soft py-3">
+                  <div className="flex justify-between gap-2 text-[13px]"><span className="font-semibold">{m.home.name} – {m.away.name}</span><span className="text-secondary">{fmtShortDate(m.kickoff)} {fmtTime(m.kickoff)}</span></div>
                   {win != null && <p className="sub mt-1.5">{t.team.name} thắng <strong className="text-white">{pct(win)}%</strong></p>}
                 </Link>
               )
@@ -111,7 +111,7 @@ function TeamBody({ t }: { t: TeamDetail }) {
           <Card className="p-6">
             <CardTitle title="Kết quả gần đây" />
             {t.form.map((g) => (
-              <Link key={g.match_id} to={`/match/${g.match_id}`} className="flex items-center gap-2.5 border-t border-line py-2.5 text-[13px]">
+              <Link key={g.match_id} to={`/match/${g.match_id}`} className="flex items-center gap-2.5 border-t border-line-soft py-2.5 text-[13px]">
                 <FormChip r={g.result} />
                 <span className="min-w-0 flex-1 truncate">{g.home_team} – {g.away_team}</span>
                 <span className="sub">{fmtShortDate(g.date)}</span>
@@ -126,7 +126,7 @@ function TeamBody({ t }: { t: TeamDetail }) {
 }
 
 const Line = ({ label, value }: { label: string; value: string }) => (
-  <div className="mb-2 flex justify-between text-[13px]"><span className="text-muted">{label}</span><strong>{value}</strong></div>
+  <div className="mb-2 flex justify-between text-[13px]"><span className="text-secondary">{label}</span><strong>{value}</strong></div>
 )
 
 function EloChart({ points }: { points: number[] }) {
@@ -143,12 +143,12 @@ function EloChart({ points }: { points: number[] }) {
     <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Điểm Elo từ ${Math.round(points[0])} lên ${Math.round(last)}`} className="block h-auto w-full">
       {ticks.map((t) => (
         <g key={t}>
-          <line x1={L} x2={R} y1={y(t)} y2={y(t)} stroke="#292929" />
-          <text x={0} y={y(t) + 4} fill="#A3A3A3" fontSize="11" fontFamily="Inter">{Math.round(t)}</text>
+          <line x1={L} x2={R} y1={y(t)} y2={y(t)} stroke="#2B2B2B" />
+          <text x={0} y={y(t) + 4} fill="#858585" fontSize="11" fontFamily="Inter">{Math.round(t)}</text>
         </g>
       ))}
-      <text x={L} y={206} fill="#A3A3A3" fontSize="11" fontFamily="Inter">Trận 1</text>
-      <text x={R - 40} y={206} fill="#A3A3A3" fontSize="11" fontFamily="Inter">Trận {points.length}</text>
+      <text x={L} y={206} fill="#858585" fontSize="11" fontFamily="Inter">Trận 1</text>
+      <text x={R - 40} y={206} fill="#858585" fontSize="11" fontFamily="Inter">Trận {points.length}</text>
       <polyline points={path} fill="none" stroke="#fff" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
       <circle cx={x(points.length - 1)} cy={y(last)} r="5" fill="#fff" />
     </svg>

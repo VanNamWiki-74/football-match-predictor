@@ -31,6 +31,7 @@ export interface MatchEvent {
 
 export interface Factor { feature: string; label: string; impact: number; favours: 'home' | 'away' | 'neutral' }
 export interface PredictionFull extends Brief {
+  pick: 'home' | 'draw' | 'away'
   expected_home_goals: number; expected_away_goals: number
   top_scores: { home: number; away: number; p: number }[]
   factors: Factor[]; preview_text: string | null; model: string; created_at: string
@@ -48,10 +49,23 @@ export interface MatchDetail {
   events: MatchEvent[]
   prediction: PredictionFull | null
   form: { home: FormGame[]; away: FormGame[] }
+  recent: { home: FormGame[]; away: FormGame[] }
   h2h: { summary: WDLRecord; matches: FormGame[] }
   compare: CompareRow[]
   other_live: MatchSummary[]
+  referee: string | null
+  stats: MatchStats | null
+  lineups: Lineups | null
 }
+
+export interface StatRow { key: string; label: string; home: number; away: number; home_text: string; away_text: string }
+export interface MatchStats { source: string | null; periods: { key: string; label: string; groups: { title: string; rows: StatRow[] }[] }[] }
+export interface LineupPlayer { num: number; name: string; pos: 'G' | null; captain: boolean; rating: number | null; in: number | null; out: number | null }
+export interface TeamLineup {
+  formation: string; coach: string | null; rating?: number | null
+  start: LineupPlayer[]; subs: LineupPlayer[]; missing: { name: string; reason: string }[]
+}
+export interface Lineups { home: TeamLineup; away: TeamLineup; source: string | null }
 
 export interface DayMatches {
   date: string
@@ -83,6 +97,9 @@ export interface ModelInfo {
     test: ModelMetrics
     comparison: { [k: string]: ModelMetrics }
     confusion_matrix: number[][]
+    confusion_matrix_argmax?: number[][]
+    test_argmax?: ModelMetrics
+    decision?: { key: string; weights: number[] }
     calibration: { predicted: number; observed: number; n: number }[]
     feature_importance: { feature: string; label: string; value: number }[]
     poisson: { mae: number; rho: number }
@@ -91,3 +108,7 @@ export interface ModelInfo {
 }
 
 export interface Featured { match: MatchSummary; pick: 'home' | 'away'; probability: number }
+
+export interface ScorerRow { player: string; photo: string | null; goals: number; team: TeamRef | null; league: LeagueRef | null }
+export interface Scorers { source: 'api' | 'events'; rows: ScorerRow[] }
+export interface NewsItem { id: number; match: MatchSummary; title: string; excerpt: string; created_at: string }
