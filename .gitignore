@@ -1,21 +1,48 @@
 # Python
 __pycache__/
-*.pyc
+*.py[cod]
 .venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Databases (local SQLite files, demo and API data)
 *.db
 *.db-journal
+*.sqlite
+*.sqlite3
 
-# Env / secrets
+# Secrets and environment files (keep only the example)
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+credentials*.json
+secrets*.json
 
-# Data & model artifacts (regenerate with the ML scripts)
+# Data and model artifacts (regenerate with: python -m app.ml.data / python -m app.ml.train)
 backend/data/raw/
 backend/artifacts/
 
-# Node
+# Node / build output
 node_modules/
 dist/
+*.tsbuildinfo
 *.log
+npm-debug.log*
 
-# Local editor/agent config
+# Office lock files
+~$*
+
+# OS / editor / local agent config
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
 .claude/
