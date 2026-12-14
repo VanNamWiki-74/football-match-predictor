@@ -1,12 +1,3 @@
-"""API-Football client + adapter.
-
-* Every request goes through the quota guard (api_usage_log); when the day's
-  budget minus a safety margin is used up, requests are refused instead of
-  hitting HTTP 429 during a demo.
-* parse_* functions turn API-Football JSON into our internal format, so if the
-  API changes only this file needs to change.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -34,9 +25,6 @@ class QuotaExceeded(RuntimeError):
     pass
 
 
-# ---------------------------------------------------------------------------
-# Quota
-# ---------------------------------------------------------------------------
 def usage_today(db: Session) -> ApiUsageLog:
     today = utcnow().date()
     row = db.query(ApiUsageLog).filter(ApiUsageLog.date == today).first()
@@ -56,9 +44,6 @@ def can_request(db: Session, n: int = 1) -> bool:
     return remaining(db) - n >= settings.api_safety_margin
 
 
-# ---------------------------------------------------------------------------
-# Client
-# ---------------------------------------------------------------------------
 class ApiFootballClient:
     def __init__(self, db: Session) -> None:
         self.db = db
@@ -77,7 +62,6 @@ class ApiFootballClient:
         row = usage_today(self.db)
         resp = httpx.get(f"{self.base}{path}", params=params, headers=self.headers, timeout=20)
         row.requests_used += 1
-        # Trust the server's counter when it sends one
         left = resp.headers.get("x-ratelimit-requests-remaining")
         limit = resp.headers.get("x-ratelimit-requests-limit")
         if limit and limit.isdigit():
@@ -92,9 +76,6 @@ class ApiFootballClient:
         return data.get("response", [])
 
 
-# ---------------------------------------------------------------------------
-# Adapter
-# ---------------------------------------------------------------------------
 def map_status(short: str) -> str:
     if short in LIVE_CODES:
         return LIVE
@@ -142,7 +123,6 @@ def parse_event(e: dict) -> dict | None:
         note = e.get("comments")
     elif typ == "subst":
         kind = "substitution"
-        # API-Football: player = player OUT, assist = player IN
         player_in = (e.get("assist") or {}).get("name")
         out = (e.get("player") or {}).get("name")
         return {
@@ -151,7 +131,7 @@ def parse_event(e: dict) -> dict | None:
             "detail": f"Ra: {out}" if out else None,
         }
     else:
-        return None  # VAR etc. are not shown
+        return None
     return {
         "minute": e["time"]["elapsed"], "extra": e["time"].get("extra"), "type": kind,
         "team_api_id": (e.get("team") or {}).get("id"), "player": (e.get("player") or {}).get("name"), "detail": note,

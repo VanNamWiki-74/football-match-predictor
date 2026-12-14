@@ -1,11 +1,3 @@
-"""Score distribution: independent Poisson + Dixon-Coles low-score correction.
-
-P(home=i, away=j) = Poisson(i; λ_home) × Poisson(j; λ_away) × τ(i, j)
-
-τ only changes 0-0, 1-0, 0-1 and 1-1: plain Poisson under-estimates how often
-tight, low-scoring results happen (Dixon & Coles, 1997).
-"""
-
 from __future__ import annotations
 
 import numpy as np
@@ -37,7 +29,6 @@ def score_matrix(lam_h: float, lam_a: float, rho: float = 0.0, max_goals: int = 
 
 
 def outcome_probs(m: np.ndarray) -> tuple[float, float, float]:
-    """(home win, draw, away win) from a score matrix (rows = home goals)."""
     home = float(np.tril(m, -1).sum())
     draw = float(np.trace(m))
     away = float(np.triu(m, 1).sum())
@@ -54,7 +45,6 @@ def top_scores(m: np.ndarray, k: int = 3) -> list[dict]:
 
 
 def fit_rho(lam_h: np.ndarray, lam_a: np.ndarray, hg: np.ndarray, ag: np.ndarray) -> float:
-    """Maximum-likelihood rho given already-fitted λs (only τ depends on rho)."""
     lam_h, lam_a, hg, ag = map(np.asarray, (lam_h, lam_a, hg, ag))
 
     def nll(rho: float) -> float:

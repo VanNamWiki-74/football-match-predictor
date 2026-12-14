@@ -1,7 +1,3 @@
-"""In-process pub/sub for WebSocket clients.
-
-Channels: "live" (home page list) and "match:<id>" (one match page)."""
-
 from __future__ import annotations
 
 from collections import defaultdict
@@ -28,7 +24,6 @@ class Hub:
                 self.channels[channel].discard(ws)
 
     async def publish_updates(self, payloads: list[dict]) -> None:
-        """payloads from jobs: {"match": summary, "events": [new events]}"""
         for p in payloads:
             msg = {"type": "match_update", **p}
             await self.publish(f"match:{p['match']['id']}", msg)

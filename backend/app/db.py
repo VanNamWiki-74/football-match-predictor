@@ -20,7 +20,6 @@ class Base(DeclarativeBase):
 
 
 def utcnow() -> datetime:
-    """Naive UTC datetime. Every datetime in the DB is stored as naive UTC."""
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
@@ -33,6 +32,6 @@ def get_db():
 
 
 def init_db() -> None:
-    from . import models  # noqa: F401  (register tables)
+    from . import models
 
     Base.metadata.create_all(engine)

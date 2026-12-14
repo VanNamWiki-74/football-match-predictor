@@ -1,5 +1,3 @@
-"""Module 2 service: create predictions (+ Module 1 write-up) for upcoming matches."""
-
 from __future__ import annotations
 
 import logging
@@ -29,7 +27,6 @@ def _league_goal_avgs(db: Session, m: Match) -> tuple[float, float]:
 
 
 def baseline_predict(db: Session, m: Match) -> dict:
-    """Fallback when no trained model is available: Elo-adjusted Poisson from DB stats."""
     h, a = m.home_team_id, m.away_team_id
     elo_h, elo_a = stats.current_elo(db, h, m.match_date), stats.current_elo(db, a, m.match_date)
     hf = stats.record(stats.form(db, h, m.match_date, 5))
@@ -74,7 +71,7 @@ def predict_match(db: Session, m: Match) -> Prediction:
     if predictor is not None:
         try:
             result = predictor.predict(m.home_team.name, m.away_team.name, m.match_date, m.season)
-        except Exception:  # never let one fixture break the job
+        except Exception:
             log.exception("Model prediction failed for match %s", m.id)
     model_id = None
     if result is None:
@@ -105,7 +102,6 @@ def predict_match(db: Session, m: Match) -> Prediction:
 
 
 def generate_predictions(db: Session, days_ahead: int = 8, force: bool = False) -> int:
-    """Predict every scheduled match in the next `days_ahead` days that has no (fresh) prediction."""
     now = utcnow()
     ms = list(db.scalars(
         select(Match).where(Match.status == SCHEDULED, Match.match_date >= now - timedelta(hours=3),
@@ -116,7 +112,7 @@ def generate_predictions(db: Session, days_ahead: int = 8, force: bool = False) 
         latest = m.latest_prediction
         if latest and not force and latest.created_at > now - timedelta(hours=12):
             continue
-        for old in list(m.predictions):  # keep one prediction per match
+        for old in list(m.predictions):
             db.delete(old)
         db.flush()
         predict_match(db, m)

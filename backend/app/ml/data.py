@@ -1,9 +1,3 @@
-"""Historical results from football-data.co.uk (free CSV, one file per league-season).
-
-    python -m app.ml.data                    # download 2018/19 -> current season
-    python -m app.ml.data --from 2019 --to 2026
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -17,7 +11,6 @@ from ..config import settings
 
 BASE_URL = "https://football-data.co.uk/mmz4281/{code}/{div}.csv"
 
-# football-data division code -> (league name, API-Football league id)
 DIVISIONS = {
     "E0": ("Premier League", 39),
     "SP1": ("La Liga", 140),
@@ -30,7 +23,6 @@ RAW_DIR = settings.data_dir / "raw"
 
 
 def season_code(start_year: int) -> str:
-    """2018 -> '1819'."""
     return f"{start_year % 100:02d}{(start_year + 1) % 100:02d}"
 
 
@@ -42,7 +34,7 @@ def download(start: int, end: int, divisions: list[str] | None = None, force: bo
         for year in range(start, end + 1):
             for div in divisions:
                 path = RAW_DIR / f"{div}_{season_code(year)}.csv"
-                is_current = year >= end  # the running season changes every week
+                is_current = year >= end
                 if path.exists() and not force and not is_current:
                     saved.append(path)
                     continue
@@ -69,10 +61,6 @@ def _read_csv(path: Path) -> pd.DataFrame:
 
 
 def load_all(raw_dir: Path = RAW_DIR) -> pd.DataFrame:
-    """All downloaded matches, sorted by date.
-
-    Columns: date, season, div, league, home, away, hg, ag, result ('H'/'D'/'A').
-    """
     frames = []
     for path in sorted(raw_dir.glob("*.csv")):
         div, code = path.stem.split("_")

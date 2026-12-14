@@ -1,6 +1,3 @@
-"""Statistics computed from the matches stored in the database
-(form, head-to-head, home/away records, standings, Elo history)."""
-
 from __future__ import annotations
 
 from collections import defaultdict
@@ -15,7 +12,6 @@ from ..models import FINISHED, Match, Team, TeamStatistic
 
 import math
 
-# Table zones per league code: (champions league, europa league, relegation-from rank)
 ZONES = {
     "ENG": (4, 5, 18), "ESP": (4, 5, 18), "ITA": (4, 5, 18), "GER": (4, 5, 17), "FRA": (3, 4, 17),
 }
@@ -43,7 +39,6 @@ def finished_for_team(db: Session, team_id: int, before: datetime | None = None,
 
 
 def team_view(m: Match, team_id: int) -> dict:
-    """A finished match from one team's point of view."""
     home = m.home_team_id == team_id
     gf, ga = (m.home_goals, m.away_goals) if home else (m.away_goals, m.home_goals)
     opp = m.away_team if home else m.home_team
@@ -98,15 +93,12 @@ def last_played(db: Session, team_id: int, before: datetime) -> datetime | None:
     return ms[0].match_date if ms else None
 
 
-# ---------------------------------------------------------------------------
-# Standings
-# ---------------------------------------------------------------------------
 def standings(db: Session, league_id: int, season: int, venue: str = "all", code: str = "ENG") -> list[dict]:
     teams = list(db.scalars(select(Team).where(Team.league_id == league_id)))
     in_season = {tid for pair in db.execute(
         select(Match.home_team_id, Match.away_team_id).where(Match.league_id == league_id, Match.season == season)
     ) for tid in pair}
-    if in_season:  # drop teams relegated / promoted out of this league
+    if in_season:
         teams = [t for t in teams if t.id in in_season]
     ms = list(db.scalars(
         select(Match).where(Match.league_id == league_id, Match.season == season, Match.status == FINISHED)
@@ -144,11 +136,7 @@ def standings(db: Session, league_id: int, season: int, venue: str = "all", code
     return result
 
 
-# ---------------------------------------------------------------------------
-# Elo + rolling stats -> team_statistics table
-# ---------------------------------------------------------------------------
 def recompute_team_statistics(db: Session, league_id: int) -> None:
-    """Replay the league's finished matches and rewrite team_statistics (Elo, rolling goals)."""
     ms = list(db.scalars(
         select(Match).where(Match.league_id == league_id, Match.status == FINISHED).order_by(Match.match_date)
     ))

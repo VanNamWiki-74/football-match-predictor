@@ -1,11 +1,3 @@
-"""Leakage-free feature engineering.
-
-Matches are replayed in date order. For each match the features are read from
-the teams' state BEFORE the match, then the state is updated with the result.
-This is the same guarantee as `groupby(team).shift(1).rolling(n)`: a match never
-sees its own result or anything later.
-"""
-
 from __future__ import annotations
 
 from collections import defaultdict, deque
@@ -16,10 +8,10 @@ import numpy as np
 import pandas as pd
 
 ELO_START = 1500.0
-ELO_PROMOTED = 1440.0  # a team first seen after the first season is (usually) promoted
+ELO_PROMOTED = 1440.0
 ELO_K = 20.0
 ELO_HOME_ADV = 60.0
-ELO_SEASON_REGRESSION = 0.2  # pull 20% back toward 1500 between seasons
+ELO_SEASON_REGRESSION = 0.2
 
 FEATURES = [
     "elo_home", "elo_away", "elo_diff",
@@ -32,7 +24,6 @@ FEATURES = [
     "h_season_n", "a_season_n",
 ]
 
-# Vietnamese labels shown on the website (feature importance, "key factors")
 FEATURE_LABELS = {
     "elo_home": "Điểm Elo đội chủ nhà",
     "elo_away": "Điểm Elo đội khách",
@@ -98,7 +89,6 @@ class FeatureBuilder:
         self.h2h: dict[tuple[str, str], deque] = defaultdict(lambda: deque(maxlen=5))
         self.first_season: int | None = None
 
-    # ---- state -------------------------------------------------------------
     def _team(self, name: str, season: int) -> _TeamState:
         if self.first_season is None:
             self.first_season = season
@@ -106,13 +96,12 @@ class FeatureBuilder:
         if st is None:
             st = _TeamState(elo=ELO_START if season == self.first_season else ELO_PROMOTED, season=season)
             self.teams[name] = st
-        if st.season != season:  # new season: regress Elo toward the mean
+        if st.season != season:
             st.elo = st.elo * (1 - ELO_SEASON_REGRESSION) + ELO_START * ELO_SEASON_REGRESSION
             st.season = season
             st.season_n = 0
         return st
 
-    # ---- features ----------------------------------------------------------
     def features(self, home: str, away: str, date: datetime, season: int) -> dict[str, float]:
         h = self._team(home, season)
         a = self._team(away, season)
@@ -157,7 +146,6 @@ class FeatureBuilder:
         h = self._team(home, season)
         a = self._team(away, season)
 
-        # Elo with goal-difference multiplier
         expected_h = 1 / (1 + 10 ** ((a.elo - (h.elo + ELO_HOME_ADV)) / 400))
         actual_h = 1.0 if hg > ag else (0.5 if hg == ag else 0.0)
         mult = np.log(abs(hg - ag) + 1) + 1
@@ -177,7 +165,6 @@ class FeatureBuilder:
 
 
 def build_dataset(df: pd.DataFrame) -> tuple[pd.DataFrame, FeatureBuilder]:
-    """Replay every match. Returns one row per match: meta columns + FEATURES + target."""
     fb = FeatureBuilder()
     rows = []
     for r in df.itertuples(index=False):

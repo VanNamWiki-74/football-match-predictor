@@ -1,12 +1,3 @@
-"""Admin commands.
-
-    python -m app.cli init-db
-    python -m app.cli sync            # Job 1 once (needs API_FOOTBALL_KEY)
-    python -m app.cli backfill 2025   # import a past season from API-Football (1 request / league)
-    python -m app.cli predict [--force]
-    python -m app.cli quota
-"""
-
 import argparse
 
 from .db import SessionLocal, init_db
