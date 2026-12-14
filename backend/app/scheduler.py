@@ -1,17 +1,13 @@
-"""Background jobs (APScheduler in the FastAPI event loop).
-
-DB work runs in a worker thread; results are pushed to WebSocket clients here."""
-
 from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from .config import settings
-from .db import SessionLocal, utcnow
+from .db import SessionLocal
 from .hub import hub
 
 log = logging.getLogger(__name__)
@@ -66,7 +62,7 @@ def start() -> None:
         scheduler.add_job(job_demo_tick, "interval", seconds=settings.demo_tick_seconds, id="demo_tick", max_instances=1)
     else:
         scheduler.add_job(job_sync_fixtures, "interval", hours=settings.sync_interval_hours, id="sync_fixtures",
-                          next_run_time=utcnow() + timedelta(seconds=5), max_instances=1, timezone="UTC")
+                          next_run_time=datetime.now(timezone.utc) + timedelta(seconds=5), max_instances=1)
         scheduler.add_job(job_poll_live, "interval", seconds=settings.live_poll_seconds, id="poll_live", max_instances=1)
     scheduler.add_job(job_predictions, "interval", hours=1, id="predictions", max_instances=1)
     scheduler.start()

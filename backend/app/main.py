@@ -89,6 +89,26 @@ def team_compare(team_id: int, other_id: int, db: Session = Depends(get_db)):
     return _404(views.team_compare(db, team_id, other_id), "Team")
 
 
+@app.get("/api/home/upcoming")
+def home_upcoming(limit: int = Query(6, ge=1, le=20), db: Session = Depends(get_db)):
+    return views.upcoming_matches(db, limit)
+
+
+@app.get("/api/home/scorers")
+def home_scorers(limit: int = Query(5, ge=1, le=20), db: Session = Depends(get_db)):
+    return views.top_scorers(db, limit)
+
+
+@app.get("/api/news")
+def news(limit: int = Query(4, ge=1, le=40), db: Session = Depends(get_db)):
+    return views.latest_previews(db, limit)
+
+
+@app.get("/api/search")
+def search(q: str = Query(..., min_length=1, max_length=50), db: Session = Depends(get_db)):
+    return views.search(db, q)
+
+
 @app.get("/api/model")
 def model(db: Session = Depends(get_db)):
     return views.model_info(db)
@@ -98,7 +118,7 @@ async def _ws(ws: WebSocket, channel: str):
     await hub.connect(ws, channel)
     try:
         while True:
-            await ws.receive_text()  # keep-alive; clients don't need to send anything
+            await ws.receive_text()
     except WebSocketDisconnect:
         pass
     finally:

@@ -1,13 +1,3 @@
-"""Job 1 (sync fixtures) and Job 2 (live polling) against API-Football.
-
-Quota plan with the free tier (~100 requests/day):
-  * Job 1: ONE request per league returns the whole season (all fixtures + results).
-    3 leagues every 6 h = 12 requests/day.
-  * Job 2: ONE request for all live matches of the tracked live leagues
-    (/fixtures?live=39-140), only while a match is live or about to start, plus
-    one /fixtures?ids=... request to confirm matches that just ended.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -18,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import utcnow
-from ..models import FINISHED, LIVE, SCHEDULED, League, Match, MatchEvent, Team
+from ..models import FINISHED, LIVE, SCHEDULED, League, Match, MatchEvent, Team, TopScorer
 from ..serializers import event_dict, match_summary
 from . import stats
 from .football_api import ApiFootballClient, QuotaExceeded, can_request, parse_fixture
@@ -62,7 +52,6 @@ def upsert_team(db: Session, info: dict, league: League) -> Team:
 
 
 def upsert_fixture(db: Session, raw: dict) -> tuple[Match, bool, list[MatchEvent]]:
-    """Insert/update one fixture. Returns (match, changed, new_events)."""
     p = parse_fixture(raw)
     lg = upsert_league(db, p["league"])
     home, away = upsert_team(db, p["home"], lg), upsert_team(db, p["away"], lg)
@@ -105,9 +94,6 @@ def _payload(m: Match, events: list[MatchEvent]) -> dict:
     return {"match": match_summary(m), "events": [event_dict(e, m) for e in events]}
 
 
-# ---------------------------------------------------------------------------
-# Job 1
-# ---------------------------------------------------------------------------
 def sync_fixtures(db: Session, season: int | None = None) -> int:
     client = ApiFootballClient(db)
     season = season or settings.season
@@ -124,6 +110,7 @@ def sync_fixtures(db: Session, season: int | None = None) -> int:
             touched_leagues.add(m.league_id)
             n += 1
         db.commit()
+        _sync_top_scorers(db, client, api_league, season)
     for lid in touched_leagues:
         stats.recompute_team_statistics(db, lid)
     generate_predictions(db)
@@ -131,9 +118,26 @@ def sync_fixtures(db: Session, season: int | None = None) -> int:
     return n
 
 
-# ---------------------------------------------------------------------------
-# Job 2
-# ---------------------------------------------------------------------------
+def _sync_top_scorers(db: Session, client: ApiFootballClient, api_league: int, season: int) -> None:
+    lg = db.scalars(select(League).where(League.api_league_id == api_league)).first()
+    if lg is None:
+        return
+    try:
+        rows = client.get("/players/topscorers", {"league": api_league, "season": season})
+    except Exception as e:
+        log.warning("Top scorers for league %s skipped: %s", api_league, e)
+        return
+    db.query(TopScorer).filter(TopScorer.league_id == lg.id, TopScorer.season == season).delete()
+    for rank, row in enumerate(rows[:20], start=1):
+        player, st = row.get("player") or {}, (row.get("statistics") or [{}])[0]
+        team_info = st.get("team") or {}
+        team = upsert_team(db, {"api_id": team_info["id"], "name": team_info.get("name"), "logo": team_info.get("logo")}, lg) if team_info.get("id") else None
+        db.add(TopScorer(league_id=lg.id, season=season, rank=rank, player_name=player.get("name") or "?",
+                         player_photo=player.get("photo"), team_id=team.id if team else None,
+                         goals=(st.get("goals") or {}).get("total") or 0))
+    db.commit()
+
+
 def _live_candidates(db: Session) -> list[Match]:
     now = utcnow()
     live_league_ids = [lg.id for lg in db.scalars(select(League).where(League.api_league_id.in_(settings.live_leagues)))]
@@ -147,7 +151,7 @@ def _live_candidates(db: Session) -> list[Match]:
 def poll_live(db: Session) -> list[dict]:
     candidates = _live_candidates(db)
     if not candidates:
-        return []  # nothing live: spend no quota
+        return []
     if not can_request(db):
         log.warning("Job 2 skipped: quota guard")
         return []
@@ -161,7 +165,6 @@ def poll_live(db: Session) -> list[dict]:
             if changed:
                 payloads.append(_payload(m, new))
         db.commit()
-        # Live before but missing from the live feed => probably just finished: confirm in one request.
         ended = [m for m in candidates if m.status == LIVE and m.id not in seen and m.api_fixture_id]
         if ended and can_request(db):
             ids = "-".join(str(m.api_fixture_id) for m in ended[:20])

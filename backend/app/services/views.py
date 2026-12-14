@@ -1,17 +1,16 @@
-"""Builds the JSON the pages need (one function per page)."""
-
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from ..config import settings
 from ..db import utcnow
-from ..models import FINISHED, LIVE, SCHEDULED, League, Match, MLModel, Team
+from ..models import FINISHED, LIVE, SCHEDULED, League, Match, MatchEvent, MLModel, Prediction, Team, TopScorer
 from ..serializers import event_dict, iso, league_dict, match_summary, prediction_full, team_dict
 from . import stats
+from .match_extras import stats_payload
 
 STATUS_FILTER = {"live": [LIVE], "scheduled": [SCHEDULED], "finished": [FINISHED]}
 
@@ -30,9 +29,6 @@ def local_day_range(day: str | None) -> tuple[datetime, datetime, str]:
     return start, start + timedelta(days=1), d.isoformat()
 
 
-# ---------------------------------------------------------------------------
-# Home page
-# ---------------------------------------------------------------------------
 def matches_by_day(db: Session, day: str | None, status: str | None, league_id: int | None) -> dict:
     start, end, d = local_day_range(day)
     q = select(Match).options(*_load()).where(Match.match_date >= start, Match.match_date < end)
@@ -71,9 +67,6 @@ def featured_predictions(db: Session, limit: int = 3) -> list[dict]:
     return [{"match": match_summary(m), "pick": side, "probability": round(prob, 4)} for prob, side, m in scored[:limit]]
 
 
-# ---------------------------------------------------------------------------
-# Match page
-# ---------------------------------------------------------------------------
 def _rank_map(db: Session, m: Match) -> dict[int, int]:
     table = stats.standings(db, m.league_id, m.season, code=m.league.code)
     return {r["team"]["id"]: r["rank"] for r in table}
@@ -106,27 +99,38 @@ def compare_teams(db: Session, a: Team, b: Team, before: datetime, season: int, 
     return rows
 
 
+def _decision_weights(db: Session, model_id: int | None) -> list[float] | None:
+    if model_id is None:
+        return None
+    model = db.get(MLModel, model_id)
+    return ((model.details or {}).get("decision") or {}).get("weights") if model else None
+
+
 def match_detail(db: Session, match_id: int) -> dict | None:
     m = db.get(Match, match_id)
     if m is None:
         return None
     before = m.match_date
-    h2h = stats.h2h(db, m.home_team_id, m.away_team_id, before, 5)
+    h2h = stats.h2h(db, m.home_team_id, m.away_team_id, before, 10)
     others = list(db.scalars(select(Match).options(*_load()).where(Match.status == LIVE, Match.id != m.id).limit(5)))
+    recent = {"home": stats.form(db, m.home_team_id, before, 10), "away": stats.form(db, m.away_team_id, before, 10)}
+    ex = m.extra
+    pred = m.latest_prediction
     return {
         "match": match_summary(m),
         "events": [event_dict(e, m) for e in sorted(m.events, key=lambda e: (e.minute, e.extra_minute or 0, e.id))],
-        "prediction": prediction_full(m.latest_prediction),
-        "form": {"home": stats.form(db, m.home_team_id, before, 5), "away": stats.form(db, m.away_team_id, before, 5)},
+        "prediction": prediction_full(pred, _decision_weights(db, pred.model_id if pred else None)),
+        "form": {"home": recent["home"][:5], "away": recent["away"][:5]},
+        "recent": recent,
+        "referee": ex.referee if ex else None,
+        "stats": stats_payload(ex.stats, ex.stats_source) if ex else None,
+        "lineups": ({**ex.lineups, "source": ex.lineups_source} if ex and ex.lineups else None),
         "h2h": h2h,
         "compare": compare_teams(db, m.home_team, m.away_team, before, m.season, m.league.code, "home", "away"),
         "other_live": [match_summary(x) for x in others],
     }
 
 
-# ---------------------------------------------------------------------------
-# League page
-# ---------------------------------------------------------------------------
 def league_standings(db: Session, league_id: int, venue: str) -> dict | None:
     lg = db.get(League, league_id)
     if lg is None:
@@ -151,9 +155,6 @@ def league_standings(db: Session, league_id: int, venue: str) -> dict | None:
             "upcoming": [match_summary(m) for m in upcoming], "season_stats": season_stats}
 
 
-# ---------------------------------------------------------------------------
-# Team page
-# ---------------------------------------------------------------------------
 def team_detail(db: Session, team_id: int) -> dict | None:
     t = db.get(Team, team_id)
     if t is None:
@@ -194,9 +195,6 @@ def team_compare(db: Session, team_id: int, other_id: int) -> dict | None:
     return {"team": team_dict(a), "other": team_dict(b), "rows": compare_teams(db, a, b, utcnow(), lg.season, lg.code)}
 
 
-# ---------------------------------------------------------------------------
-# Model page
-# ---------------------------------------------------------------------------
 def model_info(db: Session) -> dict:
     m = db.scalars(select(MLModel).where(MLModel.is_active.is_(True))).first()
     if m is None:
@@ -207,3 +205,59 @@ def model_info(db: Session) -> dict:
         "log_loss": m.log_loss, "brier_score": m.brier_score, "details": m.details,
     }
 
+
+def search(db: Session, q: str, limit: int = 8) -> dict:
+    like = f"%{q.strip()}%"
+    leagues = db.scalars(select(League).where(League.name.ilike(like)).order_by(League.sort_order).limit(5)).all()
+    teams = db.scalars(select(Team).where(Team.name.ilike(like)).order_by(Team.name).limit(limit)).all()
+    return {"leagues": [league_dict(lg) for lg in leagues], "teams": [team_dict(t) for t in teams]}
+
+
+def upcoming_matches(db: Session, limit: int = 6) -> list[dict]:
+    ms = db.scalars(select(Match).options(*_load()).where(Match.status == SCHEDULED, Match.match_date >= utcnow())
+                    .order_by(Match.match_date).limit(limit))
+    return [match_summary(m) for m in ms]
+
+
+def top_scorers(db: Session, limit: int = 5) -> dict:
+    leagues = {lg.id: lg for lg in db.scalars(select(League))}
+    api_rows = [r for r in db.scalars(select(TopScorer).order_by(TopScorer.goals.desc(), TopScorer.rank))
+                if r.league_id in leagues and r.season == leagues[r.league_id].season]
+    teams = {t.id: t for t in db.scalars(select(Team))}
+    if api_rows:
+        rows = [{"player": r.player_name, "photo": r.player_photo, "goals": r.goals,
+                 "team": team_dict(teams[r.team_id]) if r.team_id in teams else None,
+                 "league": league_dict(leagues[r.league_id])} for r in api_rows[:limit]]
+        return {"source": "api", "rows": rows}
+    q = (select(MatchEvent.player_name, MatchEvent.team_id, func.count().label("goals"))
+         .where(MatchEvent.event_type == "goal", MatchEvent.player_name.is_not(None),
+                (MatchEvent.detail.is_(None)) | (MatchEvent.detail != "Phản lưới nhà"))
+         .group_by(MatchEvent.player_name, MatchEvent.team_id).order_by(func.count().desc(), MatchEvent.player_name).limit(limit))
+    rows = []
+    for name, team_id, goals in db.execute(q):
+        t = teams.get(team_id)
+        rows.append({"player": name, "photo": None, "goals": goals, "team": team_dict(t) if t else None,
+                     "league": league_dict(leagues[t.league_id]) if t and t.league_id in leagues else None})
+    return {"source": "events", "rows": rows}
+
+
+def _excerpt(text: str, n: int = 150) -> str:
+    parts = [p for p in text.split("\n\n") if p.strip()]
+    body = parts[0].split("\n", 1)[-1] if parts else ""
+    return body if len(body) <= n else body[: n - 1].rsplit(" ", 1)[0] + "…"
+
+
+def latest_previews(db: Session, limit: int = 4) -> list[dict]:
+    preds = db.scalars(select(Prediction).options(selectinload(Prediction.match).options(*_load()))
+                       .where(Prediction.preview_text.is_not(None)).order_by(Prediction.created_at.desc()).limit(limit * 5))
+    out, seen = [], set()
+    for p in preds:
+        if p.match_id in seen:
+            continue
+        seen.add(p.match_id)
+        m = p.match
+        out.append({"id": p.id, "match": match_summary(m), "title": f"Nhận định {m.home_team.name} vs {m.away_team.name}",
+                    "excerpt": _excerpt(p.preview_text or ""), "created_at": iso(p.created_at)})
+        if len(out) == limit:
+            break
+    return out

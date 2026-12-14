@@ -32,6 +32,11 @@ npm run dev
 ```
 Mở http://localhost:5173
 
+Nếu backend chạy ở cổng khác 8000 (ví dụ 8001), báo cho frontend biết trước khi `npm run dev`:
+```powershell
+$env:API_PORT=8001; npm run dev
+```
+
 ## Chế độ demo và chế độ thật
 
 * **Demo** (khi `API_FOOTBALL_KEY` trống): dữ liệu lịch sử là kết quả thật từ CSV; các trận "hôm nay" là giả lập, mỗi 10 giây trôi 1 phút, có bàn thắng, thẻ và thay người ngẫu nhiên, đẩy xuống trình duyệt qua WebSocket. Dùng khi bảo vệ mà không có trận nào đang đá.
@@ -43,7 +48,7 @@ Mở http://localhost:5173
 ### Ngân sách quota (free ~100 request/ngày)
 | Việc | Request/ngày |
 |---|---|
-| Job 1: 3 giải × 4 lần/ngày | 12 |
+| Job 1: lịch + vua phá lưới, 3 giải × 2 request × 4 lần/ngày | 24 |
 | Job 2: `LIVE_POLL_SECONDS=180`, 1 trận live kéo dài ~2 giờ | ~40 |
 Khi số request còn lại ≤ `API_SAFETY_MARGIN`, mọi lệnh gọi sẽ tự dừng để tránh lỗi 429.
 

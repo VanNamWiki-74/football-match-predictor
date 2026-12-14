@@ -23,10 +23,13 @@ def prediction_brief(p: Prediction | None) -> dict | None:
     return {"p_home": p.p_home, "p_draw": p.p_draw, "p_away": p.p_away}
 
 
-def prediction_full(p: Prediction | None) -> dict | None:
+def prediction_full(p: Prediction | None, weights: list[float] | None = None) -> dict | None:
     if p is None:
         return None
+    w = weights or [1.0, 1.0, 1.0]
+    scores = [p.p_home * w[0], p.p_draw * w[1], p.p_away * w[2]]
     return {
+        "pick": ("home", "draw", "away")[scores.index(max(scores))],
         "p_home": p.p_home, "p_draw": p.p_draw, "p_away": p.p_away,
         "expected_home_goals": p.expected_home_goals, "expected_away_goals": p.expected_away_goals,
         "top_scores": p.top_scores, "factors": p.factors or [], "preview_text": p.preview_text,

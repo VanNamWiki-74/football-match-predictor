@@ -1,12 +1,3 @@
-"""Demo database built from REAL results (football-data.co.uk CSVs):
-last season + the current season so far for 3 leagues, plus a set of demo
-fixtures today/tomorrow (some live, some finished, some upcoming) so every page
-and the live simulator have something to show without an API key.
-
-    python -m app.ml.data   # download CSVs first
-    python -m app.seed      # (re)create the demo database
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -19,19 +10,19 @@ import pandas as pd
 from .config import settings
 from .db import Base, SessionLocal, engine, init_db, utcnow
 from .ml.data import load_all
-from .models import FINISHED, LIVE, SCHEDULED, League, Match, MatchEvent, Team
+from .demo_data import API_TEAM_IDS, DEMO_LINEUPS, LEAGUE_LOGO, SHOWCASE, TEAM_LOGO
+from .models import FINISHED, LIVE, SCHEDULED, League, Match, MatchEvent, MatchExtra, Team
 from .services import stats
 from .services.demo import squad
+from .services.match_extras import CSV_COLS, csv_stats, refresh_demo_stats
 from .services.prediction import predict_match
 from .services.sync import _short
 
 LONDON = ZoneInfo("Europe/London")
 
-# football-data division -> (API-Football id, name, country, code)
 LEAGUES = {"E0": (39, "Premier League", "Anh", "ENG"), "SP1": (140, "La Liga", "Tây Ban Nha", "ESP"),
            "F1": (61, "Ligue 1", "Pháp", "FRA")}
 
-# CSV name -> display name
 DISPLAY = {
     "Man City": "Manchester City", "Man United": "Manchester United", "Nott'm Forest": "Nottingham Forest",
     "Leeds": "Leeds United", "Hull": "Hull City", "Ipswich": "Ipswich Town", "Coventry": "Coventry City",
@@ -40,7 +31,6 @@ DISPLAY = {
     "Santander": "Racing Santander", "Malaga": "Málaga", "Oviedo": "Real Oviedo", "St Etienne": "Saint-Étienne",
 }
 
-# display name -> (short, crest colour, stadium)
 META = {
     "Arsenal": ("ARS", "#C8102E", "Emirates"), "Manchester City": ("MCI", "#4A8FCC", "Etihad"),
     "Liverpool": ("LIV", "#B5121B", "Anfield"), "Chelsea": ("CHE", "#034694", "Stamford Bridge"),
@@ -64,7 +54,6 @@ META = {
 }
 PALETTE = ["#3B4A6B", "#6B3B4A", "#3B6B5A", "#6B5A3B", "#4A3B6B", "#3B5F6B", "#6B3B3B", "#55606B"]
 
-# Demo fixtures (CSV names): (div, home, away, state, minutes from now, minute, score)
 TODAY = [
     ("E0", "Man City", "Tottenham", "live", -82, 67, (2, 1)),
     ("E0", "Brighton", "Fulham", "finished", -240, None, (1, 1)),
@@ -97,7 +86,6 @@ LIVE_EVENTS = {
 
 
 def _kickoff_utc(row) -> datetime:
-    """CSV date + kick-off time (UK local time) -> naive UTC."""
     t = getattr(row, "time", None)
     hh, mm = (15, 0)
     if isinstance(t, str) and ":" in t:
@@ -111,10 +99,11 @@ def _load_with_time() -> pd.DataFrame:
     times = []
     for path in sorted((settings.data_dir / "raw").glob("*.csv")):
         div, code = path.stem.split("_")
-        raw = pd.read_csv(path, encoding="latin-1", on_bad_lines="skip", usecols=lambda c: c in {"Date", "HomeTeam", "AwayTeam", "Time"})
+        raw = pd.read_csv(path, encoding="latin-1", on_bad_lines="skip", usecols=lambda c: c in {"Date", "HomeTeam", "AwayTeam", "Time", "Referee", *CSV_COLS})
         if "Time" in raw:
             raw["date"] = pd.to_datetime(raw["Date"], dayfirst=True, errors="coerce")
-            times.append(raw.assign(div=div).rename(columns={"HomeTeam": "home", "AwayTeam": "away", "Time": "time"})[["div", "date", "home", "away", "time"]])
+            extra = [c for c in ("Referee", *CSV_COLS) if c in raw]
+            times.append(raw.assign(div=div).rename(columns={"HomeTeam": "home", "AwayTeam": "away", "Time": "time"})[["div", "date", "home", "away", "time", *extra]])
     if times:
         t = pd.concat(times).dropna(subset=["date"]).drop_duplicates(["div", "date", "home", "away"])
         t["home"], t["away"] = t["home"].str.strip(), t["away"].str.strip()
@@ -133,10 +122,11 @@ def seed(reset: bool = True) -> None:
     df = _load_with_time()
 
     with SessionLocal() as db:
-        teams: dict[tuple[str, str], Team] = {}  # (div, csv name) -> Team
+        teams: dict[tuple[str, str], Team] = {}
         leagues: dict[str, League] = {}
         for order, (div, (api_id, name, country, code)) in enumerate(LEAGUES.items()):
-            lg = League(name=name, country=country, code=code, api_league_id=api_id, season=season, sort_order=order)
+            lg = League(name=name, country=country, code=code, api_league_id=api_id, season=season, sort_order=order,
+                        logo_url=LEAGUE_LOGO.format(api_id))
             db.add(lg)
             db.flush()
             leagues[div] = lg
@@ -145,21 +135,26 @@ def seed(reset: bool = True) -> None:
                 disp = DISPLAY.get(csv_name, csv_name)
                 short, color, venue = META.get(disp, (_short(disp),
                                                        PALETTE[int(hashlib.md5(disp.encode()).hexdigest(), 16) % len(PALETTE)], None))
-                # Teams relegated last season stay in the DB for history; the table only lists teams with
-                # fixtures in the current season (see stats.standings).
-                t = Team(name=disp, short_name=short, color=color, venue=venue, league_id=lg.id)
+                api_tid = API_TEAM_IDS.get(disp)
+                t = Team(name=disp, short_name=short, color=color, venue=venue, league_id=lg.id, api_team_id=api_tid,
+                         logo_url=TEAM_LOGO.format(api_tid) if api_tid else None)
                 db.add(t)
                 teams[(div, csv_name)] = t
             db.flush()
             for r in ldf.itertuples(index=False):
                 h, a = teams[(div, r.home)], teams[(div, r.away)]
-                db.add(Match(league_id=lg.id, season=int(r.season), home_team_id=h.id, away_team_id=a.id,
-                             match_date=_kickoff_utc(r), venue=h.venue, status=FINISHED, status_short="FT",
-                             home_goals=int(r.hg), away_goals=int(r.ag), home_score_live=int(r.hg), away_score_live=int(r.ag)))
+                m = Match(league_id=lg.id, season=int(r.season), home_team_id=h.id, away_team_id=a.id,
+                          match_date=_kickoff_utc(r), venue=h.venue, status=FINISHED, status_short="FT",
+                          home_goals=int(r.hg), away_goals=int(r.ag), home_score_live=int(r.hg), away_score_live=int(r.ag))
+                row = r._asdict()
+                st, ref = csv_stats(row), row.get("Referee")
+                if st or isinstance(ref, str):
+                    m.extra = MatchExtra(stats=st, stats_source="football-data.co.uk" if st else None,
+                                         referee=ref.strip() if isinstance(ref, str) else None)
+                db.add(m)
             db.commit()
             stats.recompute_team_statistics(db, lg.id)
 
-        # Demo fixtures
         todays = []
         for div, hname, aname, state, offset, minute, score in TODAY:
             if (div, hname) not in teams or (div, aname) not in teams:
@@ -175,7 +170,9 @@ def seed(reset: bool = True) -> None:
             todays.append((m, state, minute, score))
         db.commit()
 
-        for m, *_ in todays:  # pre-match predictions (also for matches that have "already started")
+        showcase = _add_showcase(db, leagues, teams)
+
+        for m, *_ in todays:
             db.refresh(m)
             predict_match(db, m)
         db.commit()
@@ -200,9 +197,46 @@ def seed(reset: bool = True) -> None:
                 first_half = [e for e in m.events if e.event_type == "goal" and e.minute <= 45]
                 m.ht_home = sum(e.team_id == m.home_team_id for e in first_half)
                 m.ht_away = sum(e.team_id == m.away_team_id for e in first_half)
+            lineups = DEMO_LINEUPS.get((m.home_team.name, m.away_team.name))
+            m.extra = MatchExtra(stats_source="demo", lineups=lineups, lineups_source="demo" if lineups else None)
+            db.flush()
+            refresh_demo_stats(m)
+        if showcase is not None:
+            _finish_showcase(showcase)
         db.commit()
+        if showcase is not None:
+            stats.recompute_team_statistics(db, showcase.league_id)
         local_now = now.replace(tzinfo=timezone.utc).astimezone(settings.tz)
         print(f"Seeded {db.query(Match).count()} matches, {db.query(Team).count()} teams. Local time {local_now:%H:%M %d/%m}.")
+
+
+def _add_showcase(db, leagues: dict, teams: dict) -> Match | None:
+    sc = SHOWCASE
+    key_h, key_a = (sc["div"], sc["home"]), (sc["div"], sc["away"])
+    if key_h not in teams or key_a not in teams:
+        return None
+    h, a = teams[key_h], teams[key_a]
+    m = Match(league_id=leagues[sc["div"]].id, season=settings.season, round=sc["round"], home_team_id=h.id, away_team_id=a.id,
+              match_date=datetime(*sc["kickoff_utc"]), venue=sc["venue"], status=SCHEDULED, status_short="NS")
+    db.add(m)
+    db.flush()
+    db.refresh(m)
+    predict_match(db, m)
+    return m
+
+
+def _finish_showcase(m: Match) -> None:
+    sc = SHOWCASE
+    m.status, m.status_short = FINISHED, "FT"
+    m.home_goals, m.away_goals = sc["score"]
+    m.home_score_live, m.away_score_live = sc["score"]
+    m.ht_home, m.ht_away = sc["ht"]
+    for minute, extra, side, kind, player, detail in sc["events"]:
+        team = m.home_team if side == "home" else m.away_team
+        m.events.append(MatchEvent(match_id=m.id, minute=minute, extra_minute=extra, event_type=kind, team_id=team.id,
+                                   player_name=player, detail=detail, event_key=f"showcase|{minute}|{kind}|{team.id}|{player}"))
+    m.extra = MatchExtra(referee=sc["referee"], stats=sc["stats"], stats_source="Flashscore (13/12/2026)",
+                         lineups=sc["lineups"], lineups_source="Flashscore (13/12/2026)")
 
 
 def _fake_events(m: Match, score: tuple[int, int], rng: random.Random) -> None:

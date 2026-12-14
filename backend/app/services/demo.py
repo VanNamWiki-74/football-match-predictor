@@ -1,6 +1,3 @@
-"""Demo mode: simulate live matches when there is no API key
-(or no real match is live during the defence). 1 tick = 1 match minute."""
-
 from __future__ import annotations
 
 import random
@@ -12,6 +9,7 @@ from ..db import utcnow
 from ..models import FINISHED, LIVE, SCHEDULED, Match, MatchEvent
 from ..serializers import event_dict, match_summary
 from . import stats
+from .match_extras import refresh_demo_stats
 
 SQUADS = {
     "Manchester City": ["E. Haaland", "P. Foden", "Rodri", "B. Silva", "J. Doku", "R. Dias", "O. Marmoush"],
@@ -45,7 +43,6 @@ def demo_tick(db: Session, rng: random.Random | None = None) -> list[dict]:
     now = utcnow()
     payloads: list[dict] = []
 
-    # Kick off scheduled matches whose time has come
     for m in db.scalars(select(Match).where(Match.status == SCHEDULED, Match.match_date <= now)):
         m.status, m.status_short, m.current_minute = LIVE, "1H", 1
         m.home_score_live = m.away_score_live = 0
@@ -66,7 +63,7 @@ def demo_tick(db: Session, rng: random.Random | None = None) -> list[dict]:
             else:
                 pred = m.latest_prediction
                 p_home = (pred.p_home + 0.5 * pred.p_draw) if pred else 0.55
-                if rng.random() < 0.028:  # ~2.5 goals per match
+                if rng.random() < 0.028:
                     side = "home" if rng.random() < p_home else "away"
                     scorer_team = m.home_team if side == "home" else m.away_team
                     assist = rng.choice(squad(scorer_team.name))
@@ -86,6 +83,7 @@ def demo_tick(db: Session, rng: random.Random | None = None) -> list[dict]:
                     side = rng.choice(["home", "away"])
                     team = m.home_team if side == "home" else m.away_team
                     new.append(_event(m, side, "substitution", rng, f"Ra: {rng.choice(squad(team.name))}"))
+        refresh_demo_stats(m)
         payloads.append({"match": None, "_m": m, "events": new})
 
     db.commit()

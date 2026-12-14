@@ -16,7 +16,6 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base, utcnow
 
-# Match.status values
 SCHEDULED = "scheduled"
 LIVE = "live"
 FINISHED = "finished"
@@ -39,7 +38,7 @@ class League(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100))
     country: Mapped[str] = mapped_column(String(100))
-    code: Mapped[str] = mapped_column(String(8))  # ENG, ESP...
+    code: Mapped[str] = mapped_column(String(8))
     api_league_id: Mapped[int | None] = mapped_column(Integer, unique=True)
     season: Mapped[int] = mapped_column(Integer)
     logo_url: Mapped[str | None] = mapped_column(String(500))
@@ -73,14 +72,14 @@ class Match(Base):
     round: Mapped[str | None] = mapped_column(String(50))
     home_team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), index=True)
     away_team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), index=True)
-    match_date: Mapped[datetime] = mapped_column(DateTime, index=True)  # UTC
+    match_date: Mapped[datetime] = mapped_column(DateTime, index=True)
     venue: Mapped[str | None] = mapped_column(String(150))
 
     status: Mapped[str] = mapped_column(String(16), default=SCHEDULED, index=True)
-    status_short: Mapped[str] = mapped_column(String(8), default="NS")  # NS, 1H, HT, 2H, FT...
+    status_short: Mapped[str] = mapped_column(String(8), default="NS")
     current_minute: Mapped[int | None] = mapped_column(Integer)
 
-    home_goals: Mapped[int | None] = mapped_column(Integer)  # final score
+    home_goals: Mapped[int | None] = mapped_column(Integer)
     away_goals: Mapped[int | None] = mapped_column(Integer)
     home_score_live: Mapped[int | None] = mapped_column(Integer)
     away_score_live: Mapped[int | None] = mapped_column(Integer)
@@ -100,6 +99,7 @@ class Match(Base):
     predictions: Mapped[list["Prediction"]] = relationship(
         back_populates="match", order_by="Prediction.created_at.desc()", cascade="all, delete-orphan"
     )
+    extra: Mapped["MatchExtra | None"] = relationship(uselist=False, cascade="all, delete-orphan")
 
     @property
     def score(self) -> tuple[int | None, int | None]:
@@ -122,10 +122,10 @@ class MatchEvent(Base):
     match_id: Mapped[int] = mapped_column(ForeignKey("matches.id"), index=True)
     minute: Mapped[int] = mapped_column(Integer)
     extra_minute: Mapped[int | None] = mapped_column(Integer)
-    event_type: Mapped[str] = mapped_column(String(20))  # goal / yellow_card / red_card / substitution / corner
+    event_type: Mapped[str] = mapped_column(String(20))
     team_id: Mapped[int | None] = mapped_column(ForeignKey("teams.id"))
     player_name: Mapped[str | None] = mapped_column(String(100))
-    detail: Mapped[str | None] = mapped_column(String(150))  # assist, player out, penalty...
+    detail: Mapped[str | None] = mapped_column(String(150))
     event_key: Mapped[str] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -133,8 +133,6 @@ class MatchEvent(Base):
 
 
 class TeamStatistic(Base):
-    """Snapshot of a team's rolling stats + Elo right AFTER a finished match."""
-
     __tablename__ = "team_statistics"
     __table_args__ = (UniqueConstraint("team_id", "match_id"),)
 
@@ -160,7 +158,6 @@ class MLModel(Base):
     brier_score: Mapped[float | None] = mapped_column(Float)
     trained_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     is_active: Mapped[bool] = mapped_column(Boolean, default=False)
-    # comparison table, confusion matrix, calibration, feature importance, dataset info
     details: Mapped[dict | None] = mapped_column(JSON)
 
 
@@ -187,19 +184,45 @@ class Prediction(Base):
     p_away: Mapped[float] = mapped_column(Float)
     expected_home_goals: Mapped[float] = mapped_column(Float)
     expected_away_goals: Mapped[float] = mapped_column(Float)
-    top_scores: Mapped[list] = mapped_column(JSON)  # [{"home":1,"away":1,"p":0.124}, ...] (3 items)
-    factors: Mapped[list | None] = mapped_column(JSON)  # [{"feature","label","impact","favours"}]
+    top_scores: Mapped[list] = mapped_column(JSON)
+    factors: Mapped[list | None] = mapped_column(JSON)
     preview_text: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     match: Mapped[Match] = relationship(back_populates="predictions")
 
 
+class TopScorer(Base):
+    __tablename__ = "top_scorers"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    league_id: Mapped[int] = mapped_column(ForeignKey("leagues.id"), index=True)
+    season: Mapped[int] = mapped_column(Integer)
+    rank: Mapped[int] = mapped_column(Integer)
+    player_name: Mapped[str] = mapped_column(String(100))
+    player_photo: Mapped[str | None] = mapped_column(String(300))
+    team_id: Mapped[int | None] = mapped_column(ForeignKey("teams.id"))
+    goals: Mapped[int] = mapped_column(Integer)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class MatchExtra(Base):
+    __tablename__ = "match_extras"
+
+    match_id: Mapped[int] = mapped_column(ForeignKey("matches.id", ondelete="CASCADE"), primary_key=True)
+    referee: Mapped[str | None] = mapped_column(String(100))
+    stats: Mapped[dict | None] = mapped_column(JSON)
+    stats_source: Mapped[str | None] = mapped_column(String(50))
+    lineups: Mapped[dict | None] = mapped_column(JSON)
+    lineups_source: Mapped[str | None] = mapped_column(String(50))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
 class ApiUsageLog(Base):
     __tablename__ = "api_usage_log"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    date: Mapped[date] = mapped_column(Date, unique=True)  # UTC day (API-Football resets 00:00 UTC)
+    date: Mapped[date] = mapped_column(Date, unique=True)
     requests_used: Mapped[int] = mapped_column(Integer, default=0)
     requests_limit: Mapped[int] = mapped_column(Integer)
     last_reset_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
