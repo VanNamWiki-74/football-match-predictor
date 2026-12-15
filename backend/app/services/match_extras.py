@@ -140,3 +140,95 @@ def refresh_demo_stats(m) -> None:
     strength = (pred.p_home + 0.5 * pred.p_draw) if pred else 0.5
     minute = 90 if m.status == "finished" else (m.current_minute or 1)
     ex.stats = simulate_stats(m.id * 1009, minute, (hs or 0, as_ or 0), (tuple(cards[0]), tuple(cards[1])), strength)
+
+
+API_STAT_KEYS = {
+    "Shots on Goal": "shots_on", "Shots off Goal": "shots_off", "Total Shots": "shots", "Blocked Shots": "blocked",
+    "Shots insidebox": "inside_box", "Shots outsidebox": "outside_box", "Fouls": "fouls", "Corner Kicks": "corners",
+    "Offsides": "offsides", "Ball Possession": "possession", "Yellow Cards": "yellow", "Red Cards": "red",
+    "Goalkeeper Saves": "saves", "Total passes": "passes", "Passes accurate": "passes_acc", "expected_goals": "xg",
+}
+
+
+def _num(v) -> float:
+    if v is None:
+        return 0
+    if isinstance(v, str):
+        v = v.strip().rstrip("%")
+        try:
+            return float(v)
+        except ValueError:
+            return 0
+    return v
+
+
+def api_stats(rows: list[dict], home_api_id: int | None) -> dict | None:
+    if len(rows) < 2:
+        return None
+    flat: dict[str, list] = {}
+    for row in rows:
+        side = 0 if (row.get("team") or {}).get("id") == home_api_id else 1
+        for item in row.get("statistics") or []:
+            key = API_STAT_KEYS.get(item.get("type"))
+            if key:
+                v = _num(item.get("value"))
+                flat.setdefault(key, [0, 0])[side] = round(v, 2) if key == "xg" else int(round(v))
+    return {"all": flat} if flat else None
+
+
+def api_lineups(raw: dict, home_api_id: int | None) -> dict | None:
+    lineups = raw.get("lineups") or []
+    if len(lineups) < 2 or not lineups[0].get("startXI"):
+        return None
+    ratings, captains = {}, set()
+    for team in raw.get("players") or []:
+        for pl in team.get("players") or []:
+            pid = (pl.get("player") or {}).get("id")
+            g = ((pl.get("statistics") or [{}])[0].get("games") or {})
+            if g.get("rating"):
+                try:
+                    ratings[pid] = round(float(g["rating"]), 1)
+                except ValueError:
+                    pass
+            if g.get("captain"):
+                captains.add(pid)
+    sub_in, sub_out = {}, {}
+    for e in raw.get("events") or []:
+        if (e.get("type") or "").lower() == "subst":
+            minute = (e.get("time") or {}).get("elapsed")
+            if (e.get("player") or {}).get("id"):
+                sub_out[e["player"]["id"]] = minute
+            if (e.get("assist") or {}).get("id"):
+                sub_in[e["assist"]["id"]] = minute
+
+    def player(item: dict) -> dict:
+        p = item.get("player") or {}
+        pid = p.get("id")
+        return {"num": p.get("number") or 0, "name": p.get("name") or "?", "pos": "G" if p.get("pos") == "G" else None,
+                "captain": pid in captains, "rating": ratings.get(pid), "in": sub_in.get(pid), "out": sub_out.get(pid)}
+
+    out = {}
+    for lu in lineups:
+        side = "home" if (lu.get("team") or {}).get("id") == home_api_id else "away"
+        start = [player(x) for x in lu.get("startXI") or []]
+        rated = [p["rating"] for p in start if p["rating"]]
+        out[side] = {
+            "formation": lu.get("formation") or "", "coach": (lu.get("coach") or {}).get("name"),
+            "rating": round(sum(rated) / len(rated), 1) if rated else None,
+            "start": start, "subs": [player(x) for x in lu.get("substitutes") or []], "missing": [],
+        }
+    return out if len(out) == 2 else None
+
+
+REASON_VI = {"Missing Fixture": "Vắng mặt", "Questionable": "Bỏ ngỏ khả năng ra sân"}
+
+
+def api_injuries(rows: list[dict], home_api_id: int | None) -> dict:
+    out = {"home": [], "away": []}
+    for r in rows:
+        side = "home" if (r.get("team") or {}).get("id") == home_api_id else "away"
+        p = r.get("player") or {}
+        status = REASON_VI.get(p.get("type"), p.get("type") or "")
+        reason = p.get("reason") or ""
+        out[side].append({"name": p.get("name") or "?", "reason": f"{status}: {reason}" if reason and status else (reason or status)})
+    return out

@@ -46,6 +46,9 @@ def team_view(m: Match, team_id: int) -> dict:
         "match_id": m.id, "date": m.match_date.isoformat() + "Z", "home": home, "result": _result(gf, ga),
         "gf": gf, "ga": ga, "opponent": {"id": opp.id, "name": opp.name, "short": opp.short_name},
         "score": f"{m.home_goals}–{m.away_goals}", "home_team": m.home_team.name, "away_team": m.away_team.name,
+        "home_team_id": m.home_team_id, "away_team_id": m.away_team_id,
+        "home_logo": m.home_team.logo_url, "away_logo": m.away_team.logo_url,
+        "league": {"id": m.league.id, "name": m.league.name, "logo": m.league.logo_url},
     }
 
 
@@ -94,12 +97,13 @@ def last_played(db: Session, team_id: int, before: datetime) -> datetime | None:
 
 
 def standings(db: Session, league_id: int, season: int, venue: str = "all", code: str = "ENG") -> list[dict]:
-    teams = list(db.scalars(select(Team).where(Team.league_id == league_id)))
     in_season = {tid for pair in db.execute(
         select(Match.home_team_id, Match.away_team_id).where(Match.league_id == league_id, Match.season == season)
     ) for tid in pair}
     if in_season:
-        teams = [t for t in teams if t.id in in_season]
+        teams = list(db.scalars(select(Team).where(Team.id.in_(in_season))))
+    else:
+        teams = list(db.scalars(select(Team).where(Team.league_id == league_id)))
     ms = list(db.scalars(
         select(Match).where(Match.league_id == league_id, Match.season == season, Match.status == FINISHED)
         .order_by(Match.match_date)

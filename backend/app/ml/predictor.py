@@ -65,7 +65,29 @@ class Predictor:
         if not h or not a:
             log.warning("Cannot map teams to history: %s -> %s, %s -> %s", home, h, away, a)
             return None
-        feats = self.builder.features(h, a, when, season)
+        return self._predict_features(self.builder.features(h, a, when, season))
+
+    def predict_as_of(self, targets: list[tuple[object, str, str, datetime, int]]) -> dict[object, dict]:
+        resolved = []
+        for key, home, away, when, season in targets:
+            h, a = self.resolve(home), self.resolve(away)
+            if h and a:
+                resolved.append((when, key, h, a, season))
+        resolved.sort(key=lambda x: x[0])
+        builder = FeatureBuilder()
+        rows = list(load_all().itertuples(index=False))
+        i, out = 0, {}
+        for when, key, h, a, season in resolved:
+            day = when.date()
+            while i < len(rows) and rows[i].date.date() < day:
+                r = rows[i]
+                builder.update(r.home, r.away, r.date, r.season, r.hg, r.ag)
+                i += 1
+            if h in builder.teams and a in builder.teams:
+                out[key] = self._predict_features(builder.features(h, a, when, season))
+        return out
+
+    def _predict_features(self, feats: dict) -> dict:
         cols = self.bundle["features"]
         X = pd.DataFrame([[feats[c] for c in cols]], columns=cols)
 

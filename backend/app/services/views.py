@@ -9,8 +9,9 @@ from ..config import settings
 from ..db import utcnow
 from ..models import FINISHED, LIVE, SCHEDULED, League, Match, MatchEvent, MLModel, Prediction, Team, TopScorer
 from ..serializers import event_dict, iso, league_dict, match_summary, prediction_full, team_dict
-from . import stats
+from . import stats, sync
 from .match_extras import stats_payload
+from .prediction import predicted_league_ids
 
 STATUS_FILTER = {"live": [LIVE], "scheduled": [SCHEDULED], "finished": [FINISHED]}
 
@@ -31,6 +32,7 @@ def local_day_range(day: str | None) -> tuple[datetime, datetime, str]:
 
 def matches_by_day(db: Session, day: str | None, status: str | None, league_id: int | None) -> dict:
     start, end, d = local_day_range(day)
+    sync.ensure_day(db, datetime.fromisoformat(d).date())
     q = select(Match).options(*_load()).where(Match.match_date >= start, Match.match_date < end)
     if league_id:
         q = q.where(Match.league_id == league_id)
@@ -39,24 +41,45 @@ def matches_by_day(db: Session, day: str | None, status: str | None, league_id: 
     if status in STATUS_FILTER:
         ms = [m for m in ms if m.status in STATUS_FILTER[status]]
     groups: dict[int, dict] = {}
-    for m in sorted(ms, key=lambda m: (m.league.sort_order, m.match_date)):
+    for m in sorted(ms, key=lambda m: (m.league.sort_order, m.league.country or "", m.league.name, m.match_date)):
         g = groups.setdefault(m.league_id, {"league": league_dict(m.league), "matches": []})
         g["matches"].append(match_summary(m))
     return {"date": d, "counts": counts, "groups": list(groups.values())}
 
 
+def _live_counts(db: Session) -> dict[int, int]:
+    return dict(db.execute(select(Match.league_id, func.count()).where(Match.status == LIVE).group_by(Match.league_id)).all())
+
+
 def leagues_list(db: Session) -> list[dict]:
-    out = []
-    for lg in db.scalars(select(League).order_by(League.sort_order)):
-        live = db.query(Match).filter(Match.league_id == lg.id, Match.status == LIVE).count()
-        out.append({**league_dict(lg), "live_count": live})
+    live = _live_counts(db)
+    q = select(League).where(League.sort_order < 1000).order_by(League.sort_order, League.name)
+    return [{**league_dict(lg), "live_count": live.get(lg.id, 0)} for lg in db.scalars(q)]
+
+
+def leagues_all(db: Session, q: str | None = None) -> list[dict]:
+    live = _live_counts(db)
+    query = select(League).order_by(League.country, League.sort_order, League.name)
+    if q:
+        like = f"%{q.strip()}%"
+        query = query.where(League.name.ilike(like) | League.country.ilike(like))
+    countries: dict[str, dict] = {}
+    for lg in db.scalars(query):
+        c = countries.setdefault(lg.country or "Khác", {"country": lg.country or "Khác", "flag": lg.country_flag, "leagues": [], "_top": 9999})
+        c["flag"] = c["flag"] or lg.country_flag
+        c["_top"] = min(c["_top"], lg.sort_order)
+        c["leagues"].append({**league_dict(lg), "live_count": live.get(lg.id, 0)})
+    out = sorted(countries.values(), key=lambda c: (c["_top"] >= 1000, c["country"]))
+    for c in out:
+        c.pop("_top")
     return out
 
 
 def featured_predictions(db: Session, limit: int = 3) -> list[dict]:
     now = utcnow()
     ms = list(db.scalars(select(Match).options(*_load()).where(
-        Match.status == SCHEDULED, Match.match_date >= now, Match.match_date <= now + timedelta(days=2))))
+        Match.status == SCHEDULED, Match.match_date >= now, Match.match_date <= now + timedelta(days=2),
+        Match.predictions.any())))
     scored = []
     for m in ms:
         p = m.latest_prediction
@@ -106,39 +129,99 @@ def _decision_weights(db: Session, model_id: int | None) -> list[float] | None:
     return ((model.details or {}).get("decision") or {}).get("weights") if model else None
 
 
+def _upcoming_for(db: Session, team_id: int, after: datetime, limit: int = 5) -> list[Match]:
+    return list(db.scalars(select(Match).options(*_load()).where(
+        (Match.home_team_id == team_id) | (Match.away_team_id == team_id), Match.status == SCHEDULED,
+        Match.match_date > after).order_by(Match.match_date).limit(limit)))
+
+
 def match_detail(db: Session, match_id: int) -> dict | None:
     m = db.get(Match, match_id)
     if m is None:
         return None
+    sync.ensure_fixture_detail(db, m)
+    sync.ensure_h2h(db, m)
+    for t in (m.home_team, m.away_team):
+        if len(stats.finished_for_team(db, t.id, m.match_date, 10)) < 10 or not _upcoming_for(db, t.id, utcnow(), 1):
+            sync.ensure_team(db, t)
+    db.refresh(m)
     before = m.match_date
-    h2h = stats.h2h(db, m.home_team_id, m.away_team_id, before, 10)
-    others = list(db.scalars(select(Match).options(*_load()).where(Match.status == LIVE, Match.id != m.id).limit(5)))
+    h2h = stats.h2h(db, m.home_team_id, m.away_team_id, before, 20)
+    others = list(db.scalars(select(Match).options(*_load()).where(Match.status == LIVE, Match.id != m.id)
+                             .order_by(Match.league_id).limit(5)))
     recent = {"home": stats.form(db, m.home_team_id, before, 10), "away": stats.form(db, m.away_team_id, before, 10)}
+    after = max(utcnow(), m.match_date)
+    upcoming = {side: [match_summary(x) for x in _upcoming_for(db, t.id, after)]
+                for side, t in (("home", m.home_team), ("away", m.away_team))}
     ex = m.extra
     pred = m.latest_prediction
+    lineups = ex.lineups if ex and ex.lineups and "home" in ex.lineups else None
     return {
         "match": match_summary(m),
         "events": [event_dict(e, m) for e in sorted(m.events, key=lambda e: (e.minute, e.extra_minute or 0, e.id))],
         "prediction": prediction_full(pred, _decision_weights(db, pred.model_id if pred else None)),
         "form": {"home": recent["home"][:5], "away": recent["away"][:5]},
         "recent": recent,
+        "upcoming": upcoming,
         "referee": ex.referee if ex else None,
         "stats": stats_payload(ex.stats, ex.stats_source) if ex else None,
-        "lineups": ({**ex.lineups, "source": ex.lineups_source} if ex and ex.lineups else None),
+        "lineups": ({**lineups, "source": ex.lineups_source} if lineups else None),
         "h2h": h2h,
         "compare": compare_teams(db, m.home_team, m.away_team, before, m.season, m.league.code, "home", "away"),
         "other_live": [match_summary(x) for x in others],
     }
 
 
+ZONE_WORDS = (("Champions League", "cl"), ("Promotion", "cl"), ("Europa", "el"), ("Conference", "el"), ("Relegation", "relegation"))
+
+
+def _api_table(db: Session, lg: League, groups: list, venue: str) -> list[dict]:
+    teams = {t.api_team_id: t for t in db.scalars(select(Team).where(Team.api_team_id.is_not(None)))}
+    out = []
+    for group in groups:
+        for r in group:
+            info = r.get("team") or {}
+            t = teams.get(info.get("id"))
+            if t is None:
+                t = sync.upsert_team(db, {"api_id": info["id"], "name": info.get("name"), "logo": info.get("logo")}, lg)
+                teams[t.api_team_id] = t
+            block = r.get(venue) or {}
+            goals = block.get("goals") or {}
+            w, d, l = block.get("win") or 0, block.get("draw") or 0, block.get("lose") or 0
+            gf, ga = goals.get("for") or 0, goals.get("against") or 0
+            desc = r.get("description") or ""
+            out.append({
+                "rank": r.get("rank"), "group": r.get("group") if len(groups) > 1 else None,
+                "team": {"id": t.id, "name": t.name, "short": t.short_name, "color": t.color, "logo": t.logo_url},
+                "played": block.get("played") or 0, "win": w, "draw": d, "lose": l, "gf": gf, "ga": ga, "gd": gf - ga,
+                "points": r.get("points") if venue == "all" else 3 * w + d,
+                "form": list((r.get("form") or "")[-5:])[::-1] if venue == "all" else [],
+                "zone": next((z for word, z in ZONE_WORDS if word in desc), None), "note": desc or None,
+            })
+    db.commit()
+    if venue != "all" and len(groups) <= 1:
+        out.sort(key=lambda r: (-r["points"], -r["gd"], -r["gf"]))
+        for i, r in enumerate(out, start=1):
+            r["rank"] = i
+    return out
+
+
 def league_standings(db: Session, league_id: int, venue: str) -> dict | None:
     lg = db.get(League, league_id)
     if lg is None:
         return None
-    table = stats.standings(db, lg.id, lg.season, venue, lg.code)
+    api = sync.ensure_league(db, lg)
+    if api is not None and api["groups"]:
+        table = _api_table(db, lg, api["groups"], venue)
+    elif lg.type == "Cup" and lg.api_league_id not in settings.tracked_leagues and not settings.demo_mode:
+        table = []
+    else:
+        table = stats.standings(db, lg.id, lg.season, venue, lg.code)
     now = utcnow()
     upcoming = list(db.scalars(select(Match).options(*_load()).where(
-        Match.league_id == lg.id, Match.status == SCHEDULED, Match.match_date >= now).order_by(Match.match_date).limit(6)))
+        Match.league_id == lg.id, Match.status == SCHEDULED, Match.match_date >= now).order_by(Match.match_date).limit(10)))
+    results = list(db.scalars(select(Match).options(*_load()).where(
+        Match.league_id == lg.id, Match.status == FINISHED).order_by(Match.match_date.desc()).limit(10)))
     finished = list(db.scalars(select(Match).where(Match.league_id == lg.id, Match.season == lg.season, Match.status == FINISHED)))
     n = len(finished)
     season_stats = None
@@ -150,20 +233,22 @@ def league_standings(db: Session, league_id: int, venue: str) -> dict | None:
             "draw": round(sum(m.home_goals == m.away_goals for m in finished) / n, 3),
             "away_win": round(sum(m.home_goals < m.away_goals for m in finished) / n, 3),
         }
-    played = max((r["played"] for r in table), default=0) if venue == "all" else None
+    played = max((r["played"] for r in table), default=0) if venue == "all" and not any(r.get("group") for r in table) else None
     return {"league": league_dict(lg), "venue": venue, "round": played, "table": table,
-            "upcoming": [match_summary(m) for m in upcoming], "season_stats": season_stats}
+            "upcoming": [match_summary(m) for m in upcoming], "results": [match_summary(m) for m in results],
+            "season_stats": season_stats}
 
 
 def team_detail(db: Session, team_id: int) -> dict | None:
     t = db.get(Team, team_id)
     if t is None:
         return None
+    sync.ensure_team(db, t)
     lg = t.league
     now = utcnow()
     table = stats.standings(db, lg.id, lg.season, code=lg.code)
     row = next((r for r in table if r["team"]["id"] == t.id), None)
-    season_games = [m for m in stats.finished_for_team(db, t.id) if m.season == lg.season]
+    season_games = [m for m in stats.finished_for_team(db, t.id) if m.season == lg.season and m.league_id == lg.id]
     season_start = min((m.match_date for m in season_games), default=None)
     rec = stats.record([stats.team_view(m, t.id) for m in season_games])
     clean = sum((m.away_goals if m.home_team_id == t.id else m.home_goals) == 0 for m in season_games)
@@ -172,17 +257,19 @@ def team_detail(db: Session, team_id: int) -> dict | None:
     elo_5_ago = elo_hist[-6]["elo"] if len(elo_hist) >= 6 else (elo_hist[0]["elo"] if elo_hist else elo_now)
     upcoming = list(db.scalars(select(Match).options(*_load()).where(
         (Match.home_team_id == t.id) | (Match.away_team_id == t.id), Match.status == SCHEDULED, Match.match_date >= now
-    ).order_by(Match.match_date).limit(3)))
+    ).order_by(Match.match_date).limit(10)))
     opponents = [r["team"] for r in table if r["team"]["id"] != t.id]
     return {
         "team": team_dict(t), "league": league_dict(lg),
         "rank": row["rank"] if row else None, "points": row["points"] if row else None, "played": rec["n"],
         "elo": elo_now, "elo_change_5": round(elo_now - elo_5_ago, 1),
         "gf_avg": rec["gf_avg"], "ga_avg": rec["ga_avg"], "goals_for": rec["gf"], "goals_against": rec["ga"],
-        "clean_sheets": clean, "form": stats.form(db, t.id, None, 5),
+        "clean_sheets": clean, "form": stats.form(db, t.id, None, 5), "results": stats.form(db, t.id, None, 10),
         "elo_history": elo_hist,
         "venues": {"home": stats.venue_record(db, t.id, "home", lg.season), "away": stats.venue_record(db, t.id, "away", lg.season)},
         "upcoming": [{**match_summary(m), "is_home": m.home_team_id == t.id} for m in upcoming],
+        "live": [{**match_summary(m), "is_home": m.home_team_id == t.id} for m in db.scalars(select(Match).options(*_load()).where(
+            (Match.home_team_id == t.id) | (Match.away_team_id == t.id), Match.status == LIVE))],
         "opponents": opponents,
     }
 
@@ -214,8 +301,9 @@ def search(db: Session, q: str, limit: int = 8) -> dict:
 
 
 def upcoming_matches(db: Session, limit: int = 6) -> list[dict]:
-    ms = db.scalars(select(Match).options(*_load()).where(Match.status == SCHEDULED, Match.match_date >= utcnow())
-                    .order_by(Match.match_date).limit(limit))
+    ms = db.scalars(select(Match).options(*_load()).join(League, Match.league_id == League.id)
+                    .where(Match.status == SCHEDULED, Match.match_date >= utcnow(), League.sort_order < 1000)
+                    .order_by(Match.match_date, League.sort_order).limit(limit))
     return [match_summary(m) for m in ms]
 
 
@@ -247,17 +335,42 @@ def _excerpt(text: str, n: int = 150) -> str:
     return body if len(body) <= n else body[: n - 1].rsplit(" ", 1)[0] + "…"
 
 
-def latest_previews(db: Session, limit: int = 4) -> list[dict]:
-    preds = db.scalars(select(Prediction).options(selectinload(Prediction.match).options(*_load()))
-                       .where(Prediction.preview_text.is_not(None)).order_by(Prediction.created_at.desc()).limit(limit * 5))
-    out, seen = [], set()
-    for p in preds:
-        if p.match_id in seen:
-            continue
-        seen.add(p.match_id)
+def _verdict(m: Match, p: Prediction, weights: list[float] | None) -> dict | None:
+    if m.status != FINISHED or m.home_goals is None:
+        return None
+    pick = prediction_full(p, weights)["pick"]
+    actual = "home" if m.home_goals > m.away_goals else "away" if m.home_goals < m.away_goals else "draw"
+    exact = any(s["home"] == m.home_goals and s["away"] == m.away_goals for s in (p.top_scores or []))
+    return {"pick": pick, "actual": actual, "correct": pick == actual, "score_in_top3": exact}
+
+
+def latest_previews(db: Session, limit: int = 4, status: str | None = None, league_id: int | None = None,
+                    offset: int = 0) -> dict | list:
+    q = (select(Prediction).join(Match, Prediction.match_id == Match.id)
+         .options(selectinload(Prediction.match).options(*_load())).where(Prediction.preview_text.is_not(None)))
+    if status == "upcoming":
+        q = q.where(Match.status.in_([SCHEDULED, LIVE])).order_by(Match.match_date)
+    elif status == "finished":
+        q = q.where(Match.status == FINISHED).order_by(Match.match_date.desc())
+    else:
+        q = q.where(Prediction.retro.is_(False)).order_by(Prediction.created_at.desc())
+    if league_id:
+        q = q.where(Match.league_id == league_id)
+    total = db.scalar(select(func.count()).select_from(q.order_by(None).subquery()))
+    weights_cache: dict = {}
+    out = []
+    for p in db.scalars(q.offset(offset).limit(limit)):
         m = p.match
+        if p.model_id not in weights_cache:
+            weights_cache[p.model_id] = _decision_weights(db, p.model_id)
         out.append({"id": p.id, "match": match_summary(m), "title": f"Nhận định {m.home_team.name} vs {m.away_team.name}",
-                    "excerpt": _excerpt(p.preview_text or ""), "created_at": iso(p.created_at)})
-        if len(out) == limit:
-            break
-    return out
+                    "excerpt": _excerpt(p.preview_text or ""), "created_at": iso(p.created_at), "retro": bool(p.retro),
+                    "verdict": _verdict(m, p, weights_cache[p.model_id])})
+    if status is None and not league_id and not offset:
+        return out
+    return {"total": total, "items": out}
+
+
+def preview_leagues(db: Session) -> list[dict]:
+    ids = predicted_league_ids(db)
+    return [league_dict(lg) for lg in db.scalars(select(League).where(League.id.in_(ids)).order_by(League.sort_order))]

@@ -9,7 +9,11 @@ def main() -> None:
     sub.add_parser("init-db")
     sub.add_parser("sync")
     b = sub.add_parser("backfill")
-    b.add_argument("season", type=int)
+    b.add_argument("season", type=int, nargs="*")
+    sub.add_parser("leagues")
+    sub.add_parser("window")
+    r = sub.add_parser("retro")
+    r.add_argument("--season", type=int)
     pr = sub.add_parser("predict")
     pr.add_argument("--force", action="store_true")
     sub.add_parser("quota")
@@ -22,9 +26,21 @@ def main() -> None:
 
             print(f"Synced {sync_fixtures(db)} fixtures")
         elif a.cmd == "backfill":
-            from .services.sync import sync_fixtures
+            from .services.sync import backfill
 
-            print(f"Imported {sync_fixtures(db, season=a.season)} fixtures of season {a.season}")
+            print(f"Imported {backfill(db, a.season or None)} fixtures")
+        elif a.cmd == "leagues":
+            from .services.sync import sync_leagues
+
+            print(f"Synced {sync_leagues(db, force=True)} leagues")
+        elif a.cmd == "window":
+            from .services.sync import sync_window
+
+            print(f"Synced {sync_window(db)} fixtures by day")
+        elif a.cmd == "retro":
+            from .services.prediction import generate_retro
+
+            print(f"Generated {generate_retro(db, a.season)} retro previews")
         elif a.cmd == "predict":
             from .services.prediction import generate_predictions
 

@@ -11,7 +11,7 @@ from ..config import settings
 from ..db import utcnow
 from ..ml.poisson import outcome_probs, score_matrix, top_scores
 from ..ml.predictor import get_predictor
-from ..models import FINISHED, SCHEDULED, Match, MLModel, Prediction
+from ..models import FINISHED, SCHEDULED, League, Match, MLModel, Prediction
 from . import stats
 from .preview_text import build_preview
 
@@ -65,9 +65,8 @@ def baseline_predict(db: Session, m: Match) -> dict:
     }
 
 
-def predict_match(db: Session, m: Match) -> Prediction:
-    result = None
-    predictor = get_predictor()
+def predict_match(db: Session, m: Match, result: dict | None = None, retro: bool = False) -> Prediction:
+    predictor = get_predictor() if result is None else None
     if predictor is not None:
         try:
             result = predictor.predict(m.home_team.name, m.away_team.name, m.match_date, m.season)
@@ -76,7 +75,7 @@ def predict_match(db: Session, m: Match) -> Prediction:
     model_id = None
     if result is None:
         result = baseline_predict(db, m)
-    else:
+    elif result.get("model_name") != BASELINE_NAME:
         active = db.scalars(select(MLModel).where(MLModel.is_active.is_(True))).first()
         model_id = active.id if active else None
 
@@ -95,17 +94,24 @@ def predict_match(db: Session, m: Match) -> Prediction:
         match_id=m.id, model_id=model_id, model_name=f"{result['model_name']} {result['version']}".strip(),
         p_home=round(result["p_home"], 4), p_draw=round(result["p_draw"], 4), p_away=round(result["p_away"], 4),
         expected_home_goals=round(result["lam_home"], 3), expected_away_goals=round(result["lam_away"], 3),
-        top_scores=result["top_scores"], factors=result["factors"], preview_text=build_preview(ctx),
+        top_scores=result["top_scores"], factors=result["factors"], preview_text=build_preview(ctx), retro=retro,
     )
     db.add(p)
     return p
+
+
+def predicted_league_ids(db: Session) -> list[int]:
+    if settings.demo_mode:
+        return [lg.id for lg in db.scalars(select(League))]
+    return [lg.id for lg in db.scalars(select(League).where(League.api_league_id.in_(settings.tracked_leagues)))]
 
 
 def generate_predictions(db: Session, days_ahead: int = 8, force: bool = False) -> int:
     now = utcnow()
     ms = list(db.scalars(
         select(Match).where(Match.status == SCHEDULED, Match.match_date >= now - timedelta(hours=3),
-                            Match.match_date <= now + timedelta(days=days_ahead))
+                            Match.match_date <= now + timedelta(days=days_ahead),
+                            Match.league_id.in_(predicted_league_ids(db)))
     ))
     n = 0
     for m in ms:
@@ -117,5 +123,32 @@ def generate_predictions(db: Session, days_ahead: int = 8, force: bool = False) 
         db.flush()
         predict_match(db, m)
         n += 1
+    db.commit()
+    return n
+
+
+def generate_retro(db: Session, season: int | None = None, limit: int | None = None) -> int:
+    predictor = get_predictor()
+    if predictor is None:
+        return 0
+    q = (select(Match).where(Match.status == FINISHED, Match.league_id.in_(predicted_league_ids(db)), ~Match.predictions.any())
+         .order_by(Match.match_date.desc()))
+    if season:
+        q = q.where(Match.season == season)
+    if limit:
+        q = q.limit(limit)
+    ms = list(db.scalars(q))
+    if not ms:
+        return 0
+    results = predictor.predict_as_of([(m.id, m.home_team.name, m.away_team.name, m.match_date, m.season) for m in ms])
+    n = 0
+    for m in ms:
+        r = results.get(m.id)
+        if r is None:
+            continue
+        predict_match(db, m, r, retro=True)
+        n += 1
+        if n % 100 == 0:
+            db.commit()
     db.commit()
     return n

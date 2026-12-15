@@ -54,6 +54,11 @@ def leagues(db: Session = Depends(get_db)):
     return views.leagues_list(db)
 
 
+@app.get("/api/leagues/all")
+def leagues_all(q: str | None = Query(None, max_length=50), db: Session = Depends(get_db)):
+    return views.leagues_all(db, q)
+
+
 @app.get("/api/leagues/{league_id}/standings")
 def standings(league_id: int, venue: str = Query("all", pattern="^(all|home|away)$"), db: Session = Depends(get_db)):
     return _404(views.league_standings(db, league_id, venue), "League")
@@ -100,8 +105,14 @@ def home_scorers(limit: int = Query(5, ge=1, le=20), db: Session = Depends(get_d
 
 
 @app.get("/api/news")
-def news(limit: int = Query(4, ge=1, le=40), db: Session = Depends(get_db)):
-    return views.latest_previews(db, limit)
+def news(limit: int = Query(4, ge=1, le=60), status: str | None = Query(None, pattern="^(upcoming|finished)$"),
+         league_id: int | None = None, offset: int = Query(0, ge=0), db: Session = Depends(get_db)):
+    return views.latest_previews(db, limit, status, league_id, offset)
+
+
+@app.get("/api/news/leagues")
+def news_leagues(db: Session = Depends(get_db)):
+    return views.preview_leagues(db)
 
 
 @app.get("/api/search")

@@ -70,6 +70,25 @@ $env:DEMO="true"; $env:SEASON="2026"; $env:DATABASE_URL="sqlite:///./football_de
 | Job 2: `LIVE_POLL_SECONDS=180`, 1 trận live kéo dài ~2 giờ | ~40 |
 Khi số request còn lại ≤ `API_SAFETY_MARGIN`, mọi lệnh gọi sẽ tự dừng để tránh lỗi 429.
 
+## Dữ liệu thật với gói API trả phí (Pro: 7.500 request/ngày)
+
+Trong `backend/.env`: điền `API_FOOTBALL_KEY`, `DEMO=false`, `SEASON=2026`, `DATABASE_URL=sqlite:///./football_api.db`.
+Nạp dữ liệu lần đầu (khoảng 40 request):
+```powershell
+.venv\Scripts\python -m app.cli leagues        # danh sách ~1.200 giải đấu API đang có
+.venv\Scripts\python -m app.cli sync           # lịch mùa hiện tại của 5 giải lớn + lịch theo ngày mọi giải
+.venv\Scripts\python -m app.cli backfill       # lịch sử 2022-2025 của 5 giải lớn (HISTORY_SEASONS)
+.venv\Scripts\python -m app.cli retro --season 2026   # nhận định hồi cứu cho các trận đã đá
+```
+Khi chạy, backend tự động:
+* lấy lịch theo ngày của **mọi giải** (từ 2 ngày trước tới 7 ngày sau) mỗi giờ; chọn ngày khác trên trang Lịch thi đấu sẽ tải ngày đó ngay;
+* cập nhật mọi trận đang đá mỗi 60 giây (`/fixtures?live=all`);
+* khi mở trang trận: tải diễn biến, thống kê, đội hình, cầu thủ vắng mặt, lịch sử đối đầu (`/fixtures/headtohead`) và lịch các đội;
+* khi mở trang đội: tải toàn bộ trận của đội trong mùa ở mọi giải và cúp;
+* khi mở trang giải: tải lịch cả mùa và bảng xếp hạng chính thức của giải đó;
+* 5h30 mỗi sáng: tải lại CSV mùa hiện tại và tạo nhận định hồi cứu cho trận vừa đá.
+Mọi kết quả được lưu trong bảng `api_cache` để không gọi lặp lại.
+
 ## PostgreSQL thay cho SQLite
 ```powershell
 docker compose up -d db

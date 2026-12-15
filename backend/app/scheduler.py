@@ -45,6 +45,33 @@ async def job_poll_live() -> None:
         log.exception("Job 2 (live polling) failed")
 
 
+async def job_sync_window() -> None:
+    from .services.sync import sync_window
+
+    try:
+        await asyncio.to_thread(_run, sync_window)
+    except Exception:
+        log.exception("Day window sync failed")
+
+
+def _refresh_history(db) -> int:
+    from .ml import predictor
+    from .ml.data import download
+    from .services.prediction import generate_retro
+
+    download(settings.season, settings.season, force=True)
+    predictor._instance = None
+    return generate_retro(db, limit=300)
+
+
+async def job_history() -> None:
+    try:
+        n = await asyncio.to_thread(_run, _refresh_history)
+        log.info("History refreshed, %d retro previews", n)
+    except Exception:
+        log.exception("History refresh failed")
+
+
 async def job_predictions() -> None:
     from .services.prediction import generate_predictions
 
@@ -64,6 +91,9 @@ def start() -> None:
         scheduler.add_job(job_sync_fixtures, "interval", hours=settings.sync_interval_hours, id="sync_fixtures",
                           next_run_time=datetime.now(timezone.utc) + timedelta(seconds=5), max_instances=1)
         scheduler.add_job(job_poll_live, "interval", seconds=settings.live_poll_seconds, id="poll_live", max_instances=1)
+        scheduler.add_job(job_sync_window, "interval", hours=1, id="sync_window", max_instances=1,
+                          next_run_time=datetime.now(timezone.utc) + timedelta(minutes=2))
+        scheduler.add_job(job_history, "cron", hour=5, minute=30, timezone=settings.timezone, id="history", max_instances=1)
     scheduler.add_job(job_predictions, "interval", hours=1, id="predictions", max_instances=1)
     scheduler.start()
 

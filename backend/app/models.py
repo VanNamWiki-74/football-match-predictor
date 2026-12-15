@@ -43,6 +43,8 @@ class League(Base):
     season: Mapped[int] = mapped_column(Integer)
     logo_url: Mapped[str | None] = mapped_column(String(500))
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    type: Mapped[str | None] = mapped_column(String(20))
+    country_flag: Mapped[str | None] = mapped_column(String(500))
 
     teams: Mapped[list["Team"]] = relationship(back_populates="league")
 
@@ -187,6 +189,7 @@ class Prediction(Base):
     top_scores: Mapped[list] = mapped_column(JSON)
     factors: Mapped[list | None] = mapped_column(JSON)
     preview_text: Mapped[str | None] = mapped_column(Text)
+    retro: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     match: Mapped[Match] = relationship(back_populates="predictions")
@@ -226,3 +229,11 @@ class ApiUsageLog(Base):
     requests_used: Mapped[int] = mapped_column(Integer, default=0)
     requests_limit: Mapped[int] = mapped_column(Integer)
     last_reset_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ApiCache(Base):
+    __tablename__ = "api_cache"
+
+    key: Mapped[str] = mapped_column(String(120), primary_key=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    payload: Mapped[dict | list | None] = mapped_column(JSON)

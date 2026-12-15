@@ -13,6 +13,8 @@ htmlcov/
 # Databases (local SQLite files, demo and API data)
 *.db
 *.db-journal
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite3
 # SQLite databases shipped with the repo (run without Docker)

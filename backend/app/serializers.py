@@ -14,7 +14,8 @@ def team_dict(t: Team) -> dict:
 
 
 def league_dict(lg: League) -> dict:
-    return {"id": lg.id, "name": lg.name, "country": lg.country, "code": lg.code, "season": lg.season, "logo": lg.logo_url}
+    return {"id": lg.id, "name": lg.name, "country": lg.country, "code": lg.code, "season": lg.season, "logo": lg.logo_url,
+            "flag": lg.country_flag, "type": lg.type}
 
 
 def prediction_brief(p: Prediction | None) -> dict | None:
@@ -33,7 +34,7 @@ def prediction_full(p: Prediction | None, weights: list[float] | None = None) ->
         "p_home": p.p_home, "p_draw": p.p_draw, "p_away": p.p_away,
         "expected_home_goals": p.expected_home_goals, "expected_away_goals": p.expected_away_goals,
         "top_scores": p.top_scores, "factors": p.factors or [], "preview_text": p.preview_text,
-        "model": p.model_name, "created_at": iso(p.created_at),
+        "model": p.model_name, "created_at": iso(p.created_at), "retro": bool(p.retro),
     }
 
 
