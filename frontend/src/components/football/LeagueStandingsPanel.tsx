@@ -5,7 +5,8 @@ import { useLeagues, useStandings } from '../../api'
 import { Card, CardTitle, Crest, ViewAll } from '../ui'
 
 export default function LeagueStandingsPanel({ rows = 5 }: { rows?: number }) {
-  const { data: leagues } = useLeagues()
+  const { data: all } = useLeagues()
+  const leagues = all?.filter((l) => l.code !== 'INT')
   const [lid, setLid] = useState<number | null>(null)
   const leagueId = lid ?? leagues?.[0]?.id ?? 0
   const { data } = useStandings(leagueId, 'all')

@@ -1,5 +1,5 @@
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowDown, ArrowLeftRight, ArrowUp, CalendarDays, ChevronRight, CircleCheck, CircleX, MapPin, Shirt, Trophy, UserRound } from 'lucide-react'
+import { ArrowDown, ArrowLeftRight, ArrowUp, CalendarDays, ChevronRight, CircleCheck, CircleX, History, MapPin, Shirt, Trophy, UserRound } from 'lucide-react'
 import { useLiveChannel, useMatch, useStandings } from '../api'
 import { fmtDate, fmtShortDate, fmtTime, matchLink, pct, weekday } from '../lib'
 import type { FormGame, LineupPlayer, MatchDetail, MatchEvent, MatchSummary, PredictionFull, StatRow, TeamLineup, WDLRecord } from '../types'
@@ -24,7 +24,7 @@ export default function MatchPage() {
   if (isLoading) return <Wrap><Loading /></Wrap>
   if (error || !data) return <Wrap><ErrorBox error={error} /></Wrap>
   const m = data.match
-  const fallback: Tab = m.status === 'scheduled' ? 'prediction' : 'summary'
+  const fallback: Tab = m.status === 'scheduled' ? (data.prediction ? 'prediction' : 'h2h') : 'summary'
   const tab = (TABS.some((t) => t.id === params.get('tab')) ? params.get('tab') : fallback) as Tab
   const select = (t: Tab) => setParams(t === fallback ? {} : { tab: t }, { replace: true })
 
@@ -461,10 +461,16 @@ function MatchScore({ p, m }: { p: PredictionFull; m: MatchSummary }) {
 function PredictionTab({ d }: { d: MatchDetail }) {
   const m = d.match
   const p = d.prediction
-  if (!p) return <Empty>Chưa có dự đoán cho trận này.</Empty>
+  if (!p) return <Empty>{m.league.code === 'INT' ? 'Mô hình chỉ dự đoán cho 5 giải hàng đầu châu Âu (Anh, Tây Ban Nha, Ý, Đức, Pháp).' : 'Chưa có dự đoán cho trận này.'}</Empty>
   return (
     <Cols>
       <Main>
+        {p.retro && (
+          <Card className="flex items-start gap-3 p-4 text-[13px] text-secondary">
+            <History size={18} strokeWidth={1.8} className="mt-0.5 shrink-0 text-white" aria-hidden="true" />
+            <span><strong className="text-white">Nhận định hồi cứu.</strong> Bài viết được tạo sau khi trận đã diễn ra, nhưng mô hình chỉ dùng dữ liệu có trước giờ bóng lăn, nên có thể dùng để đánh giá độ chính xác.</span>
+          </Card>
+        )}
         {m.status !== 'scheduled' && <Verdict p={p} m={m} />}
         <ProbabilityCard p={p} m={m} />
         <TopScores p={p} current={m.status !== 'scheduled' ? m.score : undefined} final={m.status === 'finished'} />
@@ -611,22 +617,111 @@ function RecordBar({ r, home, away }: { r: WDLRecord; home: string; away: string
   )
 }
 
+type H2HFilter = 'all' | 'venue'
+
+function summarize(games: FormGame[]): WDLRecord {
+  const w = games.filter((g) => g.result === 'W').length
+  const dr = games.filter((g) => g.result === 'D').length
+  const l = games.length - w - dr
+  const gf = games.reduce((n, g) => n + g.gf, 0)
+  const ga = games.reduce((n, g) => n + g.ga, 0)
+  const n = games.length
+  return { n, w, d: dr, l, gf, ga, gf_avg: n ? gf / n : null, ga_avg: n ? ga / n : null, win_rate: n ? w / n : null, points: 3 * w + dr }
+}
+
+function H2HRow({ g }: { g: FormGame }) {
+  const homeWon = g.gf !== g.ga && (g.home ? g.gf > g.ga : g.ga > g.gf)
+  const awayWon = g.gf !== g.ga && !homeWon
+  return (
+    <Link to={`/match/${g.match_id}`} className="-mx-2 grid grid-cols-[72px_minmax(0,1fr)_28px_26px] items-center gap-3 rounded-lg border-t border-line-soft px-2 py-2.5 text-[13px] transition-colors duration-[160ms] hover:bg-raised md:grid-cols-[88px_minmax(0,160px)_minmax(0,1fr)_28px_26px]">
+      <span className="text-xs text-secondary">{fmtDate(g.date)}</span>
+      <span className="hidden min-w-0 items-center gap-1.5 text-xs text-muted md:flex">
+        {g.league?.logo && <img src={g.league.logo} alt="" className="h-4 w-4 shrink-0 object-contain [filter:brightness(0)_invert(1)]" />}
+        <span className="truncate">{g.league?.name}</span>
+      </span>
+      <span className="flex min-w-0 flex-col gap-1">
+        <span className={`flex items-center gap-2 ${homeWon ? 'font-semibold text-white' : 'text-secondary'}`}>
+          {g.home_logo && <img src={g.home_logo} alt="" className="h-[18px] w-[18px] shrink-0 object-contain" />}<span className="truncate">{g.home_team}</span>
+        </span>
+        <span className={`flex items-center gap-2 ${awayWon ? 'font-semibold text-white' : 'text-secondary'}`}>
+          {g.away_logo && <img src={g.away_logo} alt="" className="h-[18px] w-[18px] shrink-0 object-contain" />}<span className="truncate">{g.away_team}</span>
+        </span>
+      </span>
+      <span className="flex flex-col items-end gap-1 font-bold">{g.score.split('–').map((x, i) => <span key={i}>{x}</span>)}</span>
+      <FormChip r={g.result} size={22} />
+    </Link>
+  )
+}
+
+function UpcomingList({ ms, teamId }: { ms: MatchSummary[]; teamId: number }) {
+  if (!ms.length) return <p className="sub">Chưa có lịch.</p>
+  return (
+    <>
+      {ms.map((x) => {
+        const isHome = x.home.id === teamId
+        const opp = isHome ? x.away : x.home
+        return (
+          <Link key={x.id} to={matchLink(x)} className="-mx-2 flex items-center gap-3 rounded-lg border-t border-line-soft px-2 py-2.5 text-[13px] transition-colors duration-[160ms] hover:bg-raised">
+            <span className="w-14 shrink-0"><span className="block font-semibold">{fmtShortDate(x.kickoff)}</span><span className="block text-xs text-muted">{fmtTime(x.kickoff)}</span></span>
+            <Crest team={opp} size={22} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate font-medium">{isHome ? 'vs' : '@'} {opp.name}</span>
+              <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted"><LeagueMark league={x.league} size={14} /><span className="truncate">{x.league.name}</span></span>
+            </span>
+          </Link>
+        )
+      })}
+    </>
+  )
+}
+
 function H2HTab({ d }: { d: MatchDetail }) {
   const m = d.match
+  const [params, setParams] = useSearchParams()
+  const filter = (params.get('h2h') as H2HFilter) || 'all'
+  const games = filter === 'venue' ? d.h2h.matches.filter((g) => g.home) : d.h2h.matches
+  const rec = summarize(games)
+  const setFilter = (f: H2HFilter) => { const p = new URLSearchParams(params); p.set('h2h', f); setParams(p, { replace: true }) }
   return (
-    <div className="grid items-start gap-5 md:gap-[22px] xl:grid-cols-3">
-      {(['home', 'away'] as const).map((s) => (
-        <Card key={s} className="p-6">
-          <CardTitle title={`Trận gần nhất: ${m[s].name}`} right={<FormRow results={d.recent[s].slice(0, 5).map((g) => g.result)} />} />
-          {d.recent[s].length ? d.recent[s].map((g) => <GameRow key={g.match_id} g={g} />) : <p className="sub">Chưa có dữ liệu.</p>}
-        </Card>
-      ))}
+    <Wrap>
       <Card className="p-6">
-        <CardTitle title="Đối đầu trực tiếp" sub={d.h2h.summary.n ? `${d.h2h.summary.n} trận gần nhất` : 'Chưa có dữ liệu đối đầu'} />
-        <RecordBar r={d.h2h.summary} home={m.home.short} away={m.away.short} />
-        {d.h2h.matches.map((g) => <GameRow key={g.match_id} g={g} />)}
+        <CardTitle
+          title="Lịch sử đối đầu trực tiếp"
+          sub={d.h2h.summary.n ? `${d.h2h.summary.n} lần gặp nhau gần nhất, mọi giải đấu` : 'Hai đội chưa từng gặp nhau trong dữ liệu'}
+          right={d.h2h.summary.n ? (
+            <div className="flex gap-1 rounded-[10px] border border-line bg-bg p-1" role="group" aria-label="Lọc đối đầu">
+              <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')} className={`seg ${filter === 'all' ? 'seg-on' : ''}`}>Tất cả</button>
+              <button type="button" aria-pressed={filter === 'venue'} onClick={() => setFilter('venue')} className={`seg ${filter === 'venue' ? 'seg-on' : ''}`}>{m.home.short} sân nhà</button>
+            </div>
+          ) : undefined}
+        />
+        {rec.n > 0 && (
+          <div className="mb-4 grid grid-cols-[repeat(auto-fit,minmax(120px,1fr))] gap-3">
+            <div className="rounded-xl border border-line bg-bg px-4 py-3"><span className="sub">{m.home.name} thắng</span><b className="mt-1 block text-2xl">{rec.w}</b></div>
+            <div className="rounded-xl border border-line bg-bg px-4 py-3"><span className="sub">Hoà</span><b className="mt-1 block text-2xl">{rec.d}</b></div>
+            <div className="rounded-xl border border-line bg-bg px-4 py-3"><span className="sub">{m.away.name} thắng</span><b className="mt-1 block text-2xl">{rec.l}</b></div>
+            <div className="rounded-xl border border-line bg-bg px-4 py-3"><span className="sub">Bàn thắng</span><b className="mt-1 block text-2xl">{rec.gf} – {rec.ga}</b></div>
+          </div>
+        )}
+        <RecordBar r={rec} home={m.home.short} away={m.away.short} />
+        {games.map((g) => <H2HRow key={g.match_id} g={g} />)}
+        {d.h2h.summary.n > 0 && !games.length && <p className="sub">Không có trận nào khớp bộ lọc.</p>}
       </Card>
-    </div>
+      <div className="grid items-start gap-5 md:gap-[22px] xl:grid-cols-2">
+        {(['home', 'away'] as const).map((s) => (
+          <Card key={`up-${s}`} className="p-6">
+            <CardTitle title={`Trận sắp tới: ${m[s].name}`} right={<Link to={`/team/${m[s].id}`} className="link-more">Trang đội<ChevronRight size={14} strokeWidth={2} aria-hidden="true" /></Link>} />
+            <UpcomingList ms={d.upcoming?.[s] ?? []} teamId={m[s].id} />
+          </Card>
+        ))}
+        {(['home', 'away'] as const).map((s) => (
+          <Card key={s} className="p-6">
+            <CardTitle title={`Trận gần nhất: ${m[s].name}`} right={<FormRow results={d.recent[s].slice(0, 5).map((g) => g.result)} />} />
+            {d.recent[s].length ? d.recent[s].map((g) => <GameRow key={g.match_id} g={g} />) : <p className="sub">Chưa có dữ liệu.</p>}
+          </Card>
+        ))}
+      </div>
+    </Wrap>
   )
 }
 

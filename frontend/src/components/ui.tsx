@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, type LucideIcon } from 'lucide-react'
 import type { CompareRow, LeagueRef, MatchSummary, Result, TeamRef } from '../types'
@@ -19,15 +19,46 @@ export function Crest({ team, size = 24 }: { team: TeamRef; size?: number }) {
   )
 }
 
-export function LeagueMark({ league, size = 24 }: { league: Pick<LeagueRef, 'code' | 'logo' | 'name'>; size?: number }) {
-  if (league.logo) {
-    return <img src={league.logo} alt="" width={size} height={size} className="shrink-0 object-contain [filter:brightness(0)_invert(1)]" style={{ width: size, height: size }} />
+const opaqueLogos = new Map<string, boolean>()
+
+function isOpaque(img: HTMLImageElement): boolean {
+  try {
+    const c = document.createElement('canvas')
+    c.width = c.height = 16
+    const ctx = c.getContext('2d')
+    if (!ctx) return false
+    ctx.drawImage(img, 0, 0, 16, 16)
+    const px = ctx.getImageData(0, 0, 16, 16).data
+    let solid = 0
+    for (let i = 3; i < px.length; i += 4) if (px[i] > 200) solid++
+    return solid / 256 > 0.55
+  } catch {
+    return false
   }
+}
+
+function LogoImg({ src, size }: { src: string; size: number }) {
+  const [opaque, setOpaque] = useState(opaqueLogos.get(src))
+  return (
+    <img src={src} alt="" width={size} height={size} crossOrigin="anonymous" loading="lazy"
+      onLoad={(e) => { if (opaque === undefined) { const o = isOpaque(e.currentTarget); opaqueLogos.set(src, o); setOpaque(o) } }}
+      className={`shrink-0 object-contain ${opaque ? 'rounded-[4px] grayscale' : '[filter:brightness(0)_invert(1)]'}`}
+      style={{ width: size, height: size }} />
+  )
+}
+
+export function LeagueMark({ league, size = 24 }: { league: Pick<LeagueRef, 'code' | 'logo' | 'name'>; size?: number }) {
+  if (league.logo) return <LogoImg src={league.logo} size={size} />
   return (
     <span aria-hidden="true" className="inline-flex shrink-0 items-center justify-center rounded-md border border-field-line bg-hover text-[8px] font-bold text-chip" style={{ width: size, height: size }}>
       {league.code}
     </span>
   )
+}
+
+export function Flag({ src, size = 16 }: { src?: string | null; size?: number }) {
+  if (!src) return null
+  return <img src={src} alt="" width={size} height={Math.round(size * 0.75)} loading="lazy" className="shrink-0 rounded-[2px] object-cover" style={{ width: size, height: Math.round(size * 0.75) }} />
 }
 
 export function Card({ children, className = '', id }: { children: ReactNode; className?: string; id?: string }) {

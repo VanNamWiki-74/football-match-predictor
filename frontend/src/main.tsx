@@ -12,6 +12,7 @@ import LivePage from './pages/Live'
 import LeaguePage from './pages/League'
 import TeamPage from './pages/Team'
 import ModelPage from './pages/Model'
+import LeaguesPage from './pages/Leagues'
 
 const qc = new QueryClient({ defaultOptions: { queries: { staleTime: 15_000, retry: 1 } } })
 
@@ -26,6 +27,7 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/fixtures" element={<FixturesPage />} />
           <Route path="/news" element={<NewsPage />} />
           <Route path="/match/:id" element={<MatchPage />} />
+          <Route path="/leagues" element={<LeaguesPage />} />
           <Route path="/league/:id" element={<LeaguePage />} />
           <Route path="/team/:id" element={<TeamPage />} />
           <Route path="/model" element={<ModelPage />} />

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { CalendarDays, ChartPie } from 'lucide-react'
 import { useLeagues, useStandings } from '../api'
@@ -39,7 +39,7 @@ export default function LeaguePage() {
               <span className="badge">Mùa {data.league.season}/{(data.league.season + 1) % 100}</span>
             </div>
             <nav aria-label="Giải đấu khác" className="flex overflow-x-auto border-t border-line-soft px-3">
-              {leagues?.map((l) => (
+              {leagues?.filter((l) => l.code !== 'INT' || l.id === id).map((l) => (
                 <Link key={l.id} to={`/league/${l.id}`} aria-current={l.id === id ? 'page' : undefined} className={`tab ${l.id === id ? 'tab-active' : ''}`}>{l.name}</Link>
               ))}
             </nav>
@@ -61,8 +61,13 @@ export default function LeaguePage() {
                     <span>#</span><span>Đội</span><span className="text-right">Tr</span><span className="text-right">T</span><span className="text-right">H</span>
                     <span className="text-right">B</span><span className="text-right">BT:BB</span><span className="text-right">HS</span><span className="text-right">Đ</span><span className="pl-2">Phong độ</span>
                   </div>
-                  {data.table.map((r) => (
-                    <Link key={r.team.id} to={`/team/${r.team.id}`} className={`${COLS} min-h-[46px] border-b border-line-soft text-[13px] transition-colors duration-[160ms] last:border-b-0 hover:bg-raised`}>
+                  {!data.table.length && <p className="p-10 text-center text-secondary">Giải này không có bảng xếp hạng (thể thức loại trực tiếp) hoặc chưa có dữ liệu.</p>}
+                  {data.table.map((r, i) => (
+                    <Fragment key={`${r.group ?? ''}-${r.team.id}`}>
+                    {r.group && r.group !== data.table[i - 1]?.group && (
+                      <div className="border-b border-line-soft bg-raised px-5 py-2 text-xs font-semibold text-secondary">{r.group}</div>
+                    )}
+                    <Link to={`/team/${r.team.id}`} title={r.note ?? undefined} className={`${COLS} min-h-[46px] border-b border-line-soft text-[13px] transition-colors duration-[160ms] last:border-b-0 hover:bg-raised`}>
                       <span className="flex items-center gap-2.5">
                         <span className={`h-5 w-1 rounded-sm ${r.zone && venue === 'all' ? ZONE_STYLE[r.zone] : ''}`} />
                         <span className="text-secondary">{r.rank}</span>
@@ -74,6 +79,7 @@ export default function LeaguePage() {
                       <strong className="text-right text-[15px] font-bold text-white">{r.points}</strong>
                       <span className="flex gap-[3px] pl-2">{r.form.map((f, i) => <FormChip key={i} r={f} size={20} />)}</span>
                     </Link>
+                    </Fragment>
                   ))}
                 </div>
               </div>
@@ -99,6 +105,23 @@ export default function LeaguePage() {
                   </Link>
                 ))}
               </Card>
+              {!!data.results?.length && (
+                <Card className="p-5">
+                  <CardTitle title="Kết quả gần đây" icon={CalendarDays} />
+                  {data.results.map((m) => (
+                    <Link key={m.id} to={matchLink(m)} className="-mx-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-lg border-t border-line-soft px-2 py-2.5 text-[13px] transition-colors duration-[160ms] hover:bg-raised">
+                      <span className="flex min-w-0 flex-col gap-1">
+                        <span className="flex items-center gap-2"><Crest team={m.home} size={18} /><span className="truncate">{m.home.name}</span></span>
+                        <span className="flex items-center gap-2"><Crest team={m.away} size={18} /><span className="truncate">{m.away.name}</span></span>
+                      </span>
+                      <span className="flex items-center gap-3">
+                        <span className="text-xs text-muted">{fmtShortDate(m.kickoff)}</span>
+                        <span className="flex flex-col items-end gap-1 font-bold"><span>{m.score.home}</span><span>{m.score.away}</span></span>
+                      </span>
+                    </Link>
+                  ))}
+                </Card>
+              )}
               {data.season_stats && (
                 <Card className="p-5">
                   <CardTitle title="Thống kê mùa giải" icon={ChartPie} sub={`${data.season_stats.matches} trận đã đấu`} />

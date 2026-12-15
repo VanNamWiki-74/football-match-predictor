@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router-dom'
-import { Trophy } from 'lucide-react'
+import { List, Trophy } from 'lucide-react'
 import { useLeagues } from '../../api'
 import { LeagueMark } from '../ui'
 
@@ -7,11 +7,12 @@ export default function CompetitionSidebar({ layout = 'vertical' }: { layout?: '
   const { pathname } = useLocation()
   const { data: leagues } = useLeagues()
   const items = [
-    { key: 'all', to: '/', label: 'Tất cả giải đấu', active: pathname === '/', mark: <Trophy size={20} strokeWidth={1.8} aria-hidden="true" />, live: 0 },
+    { key: 'all', to: '/', label: 'Trang chủ', active: pathname === '/', mark: <Trophy size={20} strokeWidth={1.8} aria-hidden="true" />, live: 0 },
     ...(leagues ?? []).map((l) => ({
-      key: String(l.id), to: `/league/${l.id}`, label: l.name, active: pathname === `/league/${l.id}`,
+      key: String(l.id), to: `/league/${l.id}`, label: l.name.length <= 4 ? `${l.name} ${l.country}` : l.name, active: pathname === `/league/${l.id}`,
       mark: <LeagueMark league={l} size={20} />, live: l.live_count ?? 0,
     })),
+    { key: 'more', to: '/leagues', label: 'Xem tất cả giải đấu', active: pathname === '/leagues', mark: <List size={20} strokeWidth={1.8} aria-hidden="true" />, live: 0 },
   ]
 
   if (layout === 'strip') {

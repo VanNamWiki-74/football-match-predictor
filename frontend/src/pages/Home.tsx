@@ -4,7 +4,7 @@ import { useDayMatches, useLiveChannel, useNews, useScorers, useSystem, useUpcom
 import { fmtShortDate, fmtTime, isoDay, matchLink, relTime } from '../lib'
 import type { MatchSummary, ScorerRow } from '../types'
 import heroBg from '../assets/backgrounds/hero-stadium-player.webp'
-import { Card, CardTitle, Crest, ErrorBox, MatchStatus, ViewAll } from '../components/ui'
+import { Card, CardTitle, Crest, ErrorBox, LeagueMark, MatchStatus, ViewAll } from '../components/ui'
 import LeagueStandingsPanel from '../components/football/LeagueStandingsPanel'
 import PreviewThumb from '../components/football/PreviewThumb'
 
@@ -16,10 +16,8 @@ export default function Home() {
       <div className="grid items-start gap-5 md:gap-[22px] xl:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex min-w-0 flex-col gap-5 md:gap-[22px]">
           <LiveMatches />
-          <div className="grid items-start gap-5 md:gap-[22px] lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-            <UpcomingMatches />
-            <TopScorers />
-          </div>
+          <UpcomingMatches />
+          <TopScorers />
         </div>
         <div className="grid min-w-0 items-start gap-5 md:grid-cols-2 md:gap-[22px] xl:grid-cols-1">
           <LeagueStandingsPanel />
@@ -92,8 +90,8 @@ function LiveRow({ m }: { m: MatchSummary }) {
 }
 
 function UpcomingMatches() {
-  const { data } = useUpcoming(5)
-  const cols = 'grid grid-cols-[48px_minmax(0,1fr)] items-center gap-3 sm:grid-cols-[48px_minmax(0,1fr)_84px]'
+  const { data } = useUpcoming(8)
+  const cols = 'grid grid-cols-[48px_minmax(0,1fr)] items-center gap-3 sm:grid-cols-[56px_minmax(0,1fr)_minmax(120px,200px)]'
   return (
     <Card className="p-5">
       <CardTitle title="Trận sắp diễn ra" icon={CalendarDays} right={<ViewAll to="/fixtures" />} />
@@ -106,12 +104,12 @@ function UpcomingMatches() {
           <span className="flex flex-col leading-tight"><span className="font-semibold">{fmtTime(m.kickoff)}</span><span className="text-[11px] text-muted">{fmtShortDate(m.kickoff)}</span></span>
           <span className="flex min-w-0 items-center justify-center gap-1.5">
             <span className="min-w-0 flex-1 truncate text-right font-medium">{m.home.name}</span>
-            <Crest team={m.home} size={20} />
-            <span className="px-0.5 text-[11px] text-muted">vs</span>
-            <Crest team={m.away} size={20} />
+            <Crest team={m.home} size={22} />
+            <span className="px-1 text-[11px] text-muted">vs</span>
+            <Crest team={m.away} size={22} />
             <span className="min-w-0 flex-1 truncate font-medium">{m.away.name}</span>
           </span>
-          <span className="hidden truncate text-xs text-secondary sm:block">{m.league.name}</span>
+          <span className="hidden min-w-0 items-center gap-2 text-xs text-secondary sm:flex"><LeagueMark league={m.league} size={16} /><span className="truncate">{m.league.name}</span></span>
         </Link>
       ))}
     </Card>

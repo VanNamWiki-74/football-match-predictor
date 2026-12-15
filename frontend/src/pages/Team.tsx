@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { useTeam, useTeamCompare } from '../api'
 import { fmtShortDate, fmtTime, matchLink, pct } from '../lib'
 import type { TeamDetail } from '../types'
-import { Card, CardTitle, CompareBars, Crest, ErrorBox, FormChip, FormRow, Loading } from '../components/ui'
+import { Card, CardTitle, CompareBars, Crest, ErrorBox, FormChip, FormRow, LeagueMark, Loading, MatchStatus } from '../components/ui'
 
 export default function TeamPage() {
   const id = Number(useParams().id)
@@ -94,26 +94,51 @@ function TeamBody({ t }: { t: TeamDetail }) {
         </div>
 
         <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-5 md:gap-[22px]">
+          {!!t.live?.length && (
+            <Card className="p-6">
+              <CardTitle title="Đang diễn ra" />
+              {t.live.map((m) => (
+                <Link key={m.id} to={matchLink(m)} className="-mx-2 flex items-center gap-3 rounded-lg border-t border-line-soft px-2 py-3 text-[13px] hover:bg-raised">
+                  <span className="w-12 shrink-0"><MatchStatus m={m} /></span>
+                  <span className="min-w-0 flex-1 truncate font-semibold">{m.home.name} – {m.away.name}</span>
+                  <strong>{m.score.home} – {m.score.away}</strong>
+                </Link>
+              ))}
+            </Card>
+          )}
           <Card className="p-6">
-            <CardTitle title="Trận sắp tới" />
+            <CardTitle title="Lịch thi đấu sắp tới" sub="Tất cả giải đấu và cúp" />
             {!t.upcoming.length && <p className="sub">Chưa có lịch.</p>}
             {t.upcoming.map((m) => {
               const p = m.prediction
               const win = p ? (m.is_home ? p.p_home : p.p_away) : null
+              const opp = m.is_home ? m.away : m.home
               return (
-                <Link key={m.id} to={matchLink(m)} className="block border-t border-line-soft py-3">
-                  <div className="flex justify-between gap-2 text-[13px]"><span className="font-semibold">{m.home.name} – {m.away.name}</span><span className="text-secondary">{fmtShortDate(m.kickoff)} {fmtTime(m.kickoff)}</span></div>
-                  {win != null && <p className="sub mt-1.5">{t.team.name} thắng <strong className="text-white">{pct(win)}%</strong></p>}
+                <Link key={m.id} to={matchLink(m)} className="-mx-2 flex items-center gap-3 rounded-lg border-t border-line-soft px-2 py-3 transition-colors duration-[160ms] hover:bg-raised">
+                  <span className="w-14 shrink-0 text-center">
+                    <span className="block text-[13px] font-semibold">{fmtShortDate(m.kickoff)}</span>
+                    <span className="block text-xs text-muted">{fmtTime(m.kickoff)}</span>
+                  </span>
+                  <Crest team={opp} size={26} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-semibold">{m.is_home ? 'vs' : '@'} {opp.name}</span>
+                    <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted"><LeagueMark league={m.league} size={14} /><span className="truncate">{m.league.name}{m.round ? ` · ${m.round}` : ''}</span></span>
+                  </span>
+                  {win != null && <span className="shrink-0 text-right"><strong className="block text-[15px]">{pct(win)}%</strong><span className="text-[11px] text-muted">thắng</span></span>}
                 </Link>
               )
             })}
           </Card>
           <Card className="p-6">
             <CardTitle title="Kết quả gần đây" />
-            {t.form.map((g) => (
-              <Link key={g.match_id} to={`/match/${g.match_id}`} className="flex items-center gap-2.5 border-t border-line-soft py-2.5 text-[13px]">
+            {!(t.results ?? t.form).length && <p className="sub">Chưa có dữ liệu.</p>}
+            {(t.results ?? t.form).map((g) => (
+              <Link key={g.match_id} to={`/match/${g.match_id}`} className="-mx-2 flex items-center gap-2.5 rounded-lg border-t border-line-soft px-2 py-2.5 text-[13px] hover:bg-raised">
                 <FormChip r={g.result} />
-                <span className="min-w-0 flex-1 truncate">{g.home_team} – {g.away_team}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{g.home_team} – {g.away_team}</span>
+                  {g.league && <span className="mt-0.5 block truncate text-xs text-muted">{g.league.name}</span>}
+                </span>
                 <span className="sub">{fmtShortDate(g.date)}</span>
                 <strong className="w-9 text-right">{g.score}</strong>
               </Link>

@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { DayMatches, Featured, LeagueRef, MatchDetail, MatchSummary, ModelInfo, NewsItem, Scorers, Standings, TeamDetail, CompareRow, TeamRef } from './types'
+import type { CountryLeagues, NewsPage, DayMatches, Featured, LeagueRef, MatchDetail, MatchSummary, ModelInfo, NewsItem, Scorers, Standings, TeamDetail, CompareRow, TeamRef } from './types'
 
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(path)
@@ -34,6 +34,17 @@ export const useUpcoming = (limit = 6) =>
 export const useScorers = (limit = 5) =>
   useQuery({ queryKey: ['scorers', limit], queryFn: () => get<Scorers>(`/api/home/scorers?limit=${limit}`), refetchInterval: 120_000 })
 export const useNews = (limit = 4) => useQuery({ queryKey: ['news', limit], queryFn: () => get<NewsItem[]>(`/api/news?limit=${limit}`) })
+
+export const useLeaguesAll = (q: string) =>
+  useQuery({ queryKey: ['leagues-all', q], staleTime: 300_000, queryFn: () => get<CountryLeagues[]>(`/api/leagues/all${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`) })
+
+export const useNewsPage = (status: 'upcoming' | 'finished', leagueId: number | null, limit: number) =>
+  useQuery({
+    queryKey: ['news', status, leagueId, limit],
+    placeholderData: (prev) => prev,
+    queryFn: () => get<NewsPage>(`/api/news?status=${status}&limit=${limit}${leagueId ? `&league_id=${leagueId}` : ''}`),
+  })
+export const useNewsLeagues = () => useQuery({ queryKey: ['news-leagues'], staleTime: 600_000, queryFn: () => get<LeagueRef[]>('/api/news/leagues') })
 
 export const useSearch = (q: string) =>
   useQuery({

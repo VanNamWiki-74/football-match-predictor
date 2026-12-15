@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { CalendarDays, ChartPie, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react'
+import { CalendarDays, ChartPie, ChevronDown, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react'
 import { useDayMatches, useFeatured, useLiveChannel, useModel } from '../api'
 import { addDays, dayLabel, fmtTime, isoDay, matchLink, pct } from '../lib'
 import type { LeagueRef, MatchSummary } from '../types'
-import { Card, CardTitle, Crest, ErrorBox, LeagueMark, Loading, MatchStatus, PageHeading, ProbBar, Stat, ViewAll } from '../components/ui'
+import { Card, CardTitle, Crest, ErrorBox, Flag, LeagueMark, Loading, MatchStatus, PageHeading, ProbBar, Stat, ViewAll } from '../components/ui'
 import LeagueStandingsPanel from '../components/football/LeagueStandingsPanel'
 
 const TABS = [
@@ -62,24 +62,51 @@ export default function FixturesPage() {
   )
 }
 
+const OPEN_BY_DEFAULT = 12
+
 function MatchGroups({ groups, tab }: { groups: { league: LeagueRef; matches: MatchSummary[] }[]; tab: Tab }) {
+  const [toggled, setToggled] = useState<Record<number, boolean>>({})
+  const [allOpen, setAllOpen] = useState<boolean | null>(null)
   const shown = groups
     .map((g) => ({ ...g, matches: g.matches.filter((m) => tab === 'all' || m.status === tab) }))
     .filter((g) => g.matches.length)
   if (!shown.length) return <p className="p-10 text-center text-secondary">Không có trận đấu nào.</p>
+  const isOpen = (g: (typeof shown)[number], i: number) => {
+    if (g.league.id in toggled) return toggled[g.league.id]
+    if (allOpen != null) return allOpen
+    return i < OPEN_BY_DEFAULT || g.matches.some((m) => m.status === 'live')
+  }
+  const anyClosed = shown.some((g, i) => !isOpen(g, i))
   return (
     <>
-      {shown.map((g) => (
-        <div key={g.league.id}>
-          <div className="flex items-center gap-2.5 border-b border-line-soft bg-raised px-5 py-2.5">
-            <LeagueMark league={g.league} size={22} />
-            <span className="text-xs text-muted">{g.league.country}</span>
-            <strong className="text-[13px] font-semibold">{g.league.name}</strong>
-            <Link to={`/league/${g.league.id}`} className="link-more ml-auto">Bảng xếp hạng<ChevronRight size={14} strokeWidth={2} aria-hidden="true" /></Link>
+      <div className="flex items-center justify-between border-b border-line-soft px-5 py-2 text-xs text-muted">
+        <span>{shown.length} giải · {shown.reduce((n, g) => n + g.matches.length, 0)} trận</span>
+        <button type="button" className="link-more" onClick={() => { setToggled({}); setAllOpen(anyClosed) }}>
+          {anyClosed ? 'Mở tất cả' : 'Thu gọn tất cả'}
+        </button>
+      </div>
+      {shown.map((g, i) => {
+        const open = isOpen(g, i)
+        const live = g.matches.filter((m) => m.status === 'live').length
+        return (
+          <div key={g.league.id}>
+            <div className="flex items-center gap-2.5 border-b border-line-soft bg-raised px-5 py-2">
+              <button type="button" aria-expanded={open} onClick={() => setToggled({ ...toggled, [g.league.id]: !open })}
+                className="flex min-w-0 flex-1 items-center gap-2.5 py-0.5 text-left">
+                <ChevronDown size={16} strokeWidth={2} aria-hidden="true" className={`shrink-0 text-muted transition-transform duration-[160ms] ${open ? '' : '-rotate-90'}`} />
+                <LeagueMark league={g.league} size={20} />
+                <Flag src={g.league.flag} />
+                <span className="shrink-0 text-xs text-muted">{g.league.country}</span>
+                <strong className="min-w-0 truncate text-[13px] font-semibold">{g.league.name}</strong>
+                <span className="shrink-0 text-xs text-muted">{g.matches.length}</span>
+                {!!live && <span className="flex shrink-0 items-center gap-1 text-[11px] font-semibold text-secondary"><span className="live-dot" aria-hidden="true" />{live}</span>}
+              </button>
+              <Link to={`/league/${g.league.id}`} className="link-more shrink-0">Bảng xếp hạng<ChevronRight size={14} strokeWidth={2} aria-hidden="true" /></Link>
+            </div>
+            {open && g.matches.map((m) => <MatchRow key={m.id} m={m} />)}
           </div>
-          {g.matches.map((m) => <MatchRow key={m.id} m={m} />)}
-        </div>
-      ))}
+        )
+      })}
     </>
   )
 }
